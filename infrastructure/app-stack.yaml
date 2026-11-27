@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >-
-  MediSlot application Lambdas, one per function in the architecture diagrams (doctor: profile, photo upload, consultation types, availability and blackouts, schedule, outcome, slot cancel; patient: profile, doctor search, slot lookup, booking, cancel, refund history), the slot-cancel Step Functions workflow, plus the db-migrate function the pipeline runs after each deployment. All run in the private Lambda subnets; API Gateway routes are added by api-stack.
+  MediSlot application Lambdas, one per function in the architecture diagrams (doctor: profile, photo upload, consultation types, availability and blackouts, schedule, outcome, slot cancel; patient: profile, doctor search, slot lookup, booking, cancel, refund history), the slot-cancel Step Functions workflow, the reschedule saga (reschedule starter + Step Functions state machine), the waitlist API, and the two event consumers (Notification, Waitlist Processor) with their EventBridge rules, plus the db-migrate function the pipeline runs after each deployment. All run in the private Lambda subnets; API Gateway routes are added by api-stack.
 
 Parameters:
   Environment:
@@ -56,6 +56,18 @@ Parameters:
   SlotCancelCodeS3Key:
     Type: String
     Description: S3 key of the slot-cancel package (content-addressed, built by scripts/build_lambdas.py)
+  RescheduleStarterCodeS3Key:
+    Type: String
+    Description: S3 key of the reschedule-starter package (content-addressed, built by scripts/build_lambdas.py)
+  WaitlistCodeS3Key:
+    Type: String
+    Description: S3 key of the waitlist package (content-addressed, built by scripts/build_lambdas.py)
+  WaitlistProcessorCodeS3Key:
+    Type: String
+    Description: S3 key of the waitlist-processor package (content-addressed, built by scripts/build_lambdas.py)
+  NotificationCodeS3Key:
+    Type: String
+    Description: S3 key of the notification package (content-addressed, built by scripts/build_lambdas.py)
 
   LogRetentionDays:
     Type: Number
@@ -176,6 +188,54 @@ Parameters:
     MinValue: 1
     MaxValue: 200
     Description: Largest refund history page size.
+
+  RescheduleMaxCount:
+    Type: Number
+    Default: 2
+    MinValue: 0
+    MaxValue: 10
+    Description: Most times one appointment may be rescheduled.
+
+  RescheduleCutoffHours:
+    Type: Number
+    Default: 6
+    MinValue: 0
+    MaxValue: 168
+    Description: An appointment cannot be rescheduled when it starts in less than this many hours.
+
+  RescheduleWaitSeconds:
+    Type: Number
+    Default: 10
+    MinValue: 1
+    MaxValue: 25
+    Description: How long the reschedule request waits for the saga to finish before it answers 202 (in progress).
+
+  WaitlistHoldMinutes:
+    Type: Number
+    Default: 15
+    MinValue: 1
+    MaxValue: 120
+    Description: How long a waitlist hold offer reserves its seat. Keep equal to WaitlistHoldMinutes in the jobs stack.
+
+  WaitlistMaxPerPatient:
+    Type: Number
+    Default: 5
+    MinValue: 1
+    MaxValue: 50
+    Description: Most waitlists (for upcoming slots) one patient may be on at once.
+
+  ReminderHours:
+    Type: String
+    Default: '24,2'
+    AllowedPattern: '^[0-9]+(,[0-9]+)*$'
+    Description: Hours before the start at which the patient is reminded. Keep equal to ReminderHours in the jobs stack.
+
+  NoShowGraceMinutes:
+    Type: Number
+    Default: 30
+    MinValue: 1
+    MaxValue: 240
+    Description: Minutes after the slot end at which a still-CONFIRMED appointment becomes NO_SHOW. Keep equal to NoShowGraceMinutes in the jobs stack.
 
 Resources:
   DoctorProfileLogGroup:
@@ -728,6 +788,14 @@ Resources:
           CONFIG_BOOKING_RETRY_MAX_ATTEMPTS: !Ref BookingRetryMaxAttempts
           CONFIG_BOOKING_RETRY_BASE_MS: !Ref BookingRetryBaseMs
           CONFIG_IDEMPOTENCY_TTL_HOURS: !Ref IdempotencyTtlHours
+          CONFIG_REMINDERS_HOURS: !Ref ReminderHours
+          CONFIG_NOSHOW_GRACE_MINUTES: !Ref NoShowGraceMinutes
+          SCHEDULER_ROLE_ARN: !ImportValue
+            Fn::Sub: medislot-${Environment}-scheduler-invoke-role-arn
+          REMINDER_FUNCTION_ARN: !ImportValue
+            Fn::Sub: medislot-${Environment}-reminder-function-arn
+          NO_SHOW_FUNCTION_ARN: !ImportValue
+            Fn::Sub: medislot-${Environment}-no-show-function-arn
           SLOTS_TABLE: !ImportValue
             Fn::Sub: medislot-${Environment}-doctor-slots-table-name
           SEATS_TABLE: !ImportValue
@@ -789,6 +857,7 @@ Resources:
       Environment:
         Variables:
           ENVIRONMENT: !Ref Environment
+          CONFIG_REMINDERS_HOURS: !Ref ReminderHours
           CONFIG_REFUNDS_TIER_HOURS: !Ref RefundTierHours
           CONFIG_REFUNDS_TIER_PERCENTS: !Ref RefundTierPercents
           SLOTS_TABLE: !ImportValue
@@ -1079,6 +1148,517 @@ Resources:
         - Key: Environment
           Value: !Ref Environment
 
+  # ---------------------------------------------------------------------------
+  # Milestone 6: reschedule saga, waitlist, event consumers
+  # ---------------------------------------------------------------------------
+  RescheduleStarterLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/medislot-${Environment}-reschedule-starter
+      RetentionInDays: !Ref LogRetentionDays
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+
+  RescheduleStarterFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: RescheduleStarterLogGroup
+    Properties:
+      FunctionName: !Sub medislot-${Environment}-reschedule-starter
+      Description: 'Reschedule Starter: checks the rules, starts the reschedule saga and runs its steps'
+      Runtime: python3.12
+      Handler: handler.lambda_handler
+      Role: !ImportValue
+        Fn::Sub: medislot-${Environment}-reschedule-starter-role-arn
+      Timeout: 30
+      MemorySize: 512
+      Architectures: [x86_64]
+      Code:
+        S3Bucket: !Ref CodeS3Bucket
+        S3Key: !Ref RescheduleStarterCodeS3Key
+      VpcConfig:
+        SubnetIds:
+          - !ImportValue
+            Fn::Sub: medislot-${Environment}-lambda-subnet-az1-id
+          - !ImportValue
+            Fn::Sub: medislot-${Environment}-lambda-subnet-az2-id
+        SecurityGroupIds:
+          - !ImportValue
+            Fn::Sub: medislot-${Environment}-lambda-sg-id
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          CONFIG_RESCHEDULE_MAX_COUNT: !Ref RescheduleMaxCount
+          CONFIG_RESCHEDULE_CUTOFF_HOURS: !Ref RescheduleCutoffHours
+          CONFIG_RESCHEDULE_WAIT_SECONDS: !Ref RescheduleWaitSeconds
+          CONFIG_BOOKING_RETRY_MAX_ATTEMPTS: !Ref BookingRetryMaxAttempts
+          CONFIG_BOOKING_RETRY_BASE_MS: !Ref BookingRetryBaseMs
+          CONFIG_REMINDERS_HOURS: !Ref ReminderHours
+          CONFIG_NOSHOW_GRACE_MINUTES: !Ref NoShowGraceMinutes
+          SCHEDULER_ROLE_ARN: !ImportValue
+            Fn::Sub: medislot-${Environment}-scheduler-invoke-role-arn
+          REMINDER_FUNCTION_ARN: !ImportValue
+            Fn::Sub: medislot-${Environment}-reminder-function-arn
+          NO_SHOW_FUNCTION_ARN: !ImportValue
+            Fn::Sub: medislot-${Environment}-no-show-function-arn
+          SLOTS_TABLE: !ImportValue
+            Fn::Sub: medislot-${Environment}-doctor-slots-table-name
+          SEATS_TABLE: !ImportValue
+            Fn::Sub: medislot-${Environment}-seats-table-name
+          EVENT_BUS_NAME: !ImportValue
+            Fn::Sub: medislot-${Environment}-event-bus-name
+          RESCHEDULE_STATE_MACHINE_ARN: !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:medislot-${Environment}-reschedule
+          DB_HOST: !ImportValue
+            Fn::Sub: medislot-${Environment}-db-endpoint
+          DB_PORT: !ImportValue
+            Fn::Sub: medislot-${Environment}-db-port
+          DB_NAME: !ImportValue
+            Fn::Sub: medislot-${Environment}-db-name
+          DB_USERNAME_PARAMETER: !Sub /medislot/${Environment}/db/username
+          DB_PASSWORD_PARAMETER: !Sub /medislot/${Environment}/db/password
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+
+  WaitlistLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/medislot-${Environment}-waitlist
+      RetentionInDays: !Ref LogRetentionDays
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+
+  WaitlistFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: WaitlistLogGroup
+    Properties:
+      FunctionName: !Sub medislot-${Environment}-waitlist
+      Description: 'Waitlist: join, leave, list and accept a hold offer'
+      Runtime: python3.12
+      Handler: handler.lambda_handler
+      Role: !ImportValue
+        Fn::Sub: medislot-${Environment}-waitlist-role-arn
+      Timeout: 30
+      MemorySize: 512
+      Architectures: [x86_64]
+      Code:
+        S3Bucket: !Ref CodeS3Bucket
+        S3Key: !Ref WaitlistCodeS3Key
+      VpcConfig:
+        SubnetIds:
+          - !ImportValue
+            Fn::Sub: medislot-${Environment}-lambda-subnet-az1-id
+          - !ImportValue
+            Fn::Sub: medislot-${Environment}-lambda-subnet-az2-id
+        SecurityGroupIds:
+          - !ImportValue
+            Fn::Sub: medislot-${Environment}-lambda-sg-id
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          CONFIG_WAITLIST_MAX_PER_PATIENT: !Ref WaitlistMaxPerPatient
+          CONFIG_WAITLIST_HOLD_MINUTES: !Ref WaitlistHoldMinutes
+          CONFIG_BOOKING_MAX_UPCOMING_PER_DOCTOR: !Ref MaxUpcomingPerDoctor
+          CONFIG_BOOKING_RETRY_MAX_ATTEMPTS: !Ref BookingRetryMaxAttempts
+          CONFIG_BOOKING_RETRY_BASE_MS: !Ref BookingRetryBaseMs
+          CONFIG_REMINDERS_HOURS: !Ref ReminderHours
+          CONFIG_NOSHOW_GRACE_MINUTES: !Ref NoShowGraceMinutes
+          SCHEDULER_ROLE_ARN: !ImportValue
+            Fn::Sub: medislot-${Environment}-scheduler-invoke-role-arn
+          REMINDER_FUNCTION_ARN: !ImportValue
+            Fn::Sub: medislot-${Environment}-reminder-function-arn
+          NO_SHOW_FUNCTION_ARN: !ImportValue
+            Fn::Sub: medislot-${Environment}-no-show-function-arn
+          SLOTS_TABLE: !ImportValue
+            Fn::Sub: medislot-${Environment}-doctor-slots-table-name
+          SEATS_TABLE: !ImportValue
+            Fn::Sub: medislot-${Environment}-seats-table-name
+          WAITLIST_TABLE: !ImportValue
+            Fn::Sub: medislot-${Environment}-waitlist-table-name
+          HOLD_OFFERS_TABLE: !ImportValue
+            Fn::Sub: medislot-${Environment}-hold-offers-table-name
+          EVENT_BUS_NAME: !ImportValue
+            Fn::Sub: medislot-${Environment}-event-bus-name
+          DB_HOST: !ImportValue
+            Fn::Sub: medislot-${Environment}-db-endpoint
+          DB_PORT: !ImportValue
+            Fn::Sub: medislot-${Environment}-db-port
+          DB_NAME: !ImportValue
+            Fn::Sub: medislot-${Environment}-db-name
+          DB_USERNAME_PARAMETER: !Sub /medislot/${Environment}/db/username
+          DB_PASSWORD_PARAMETER: !Sub /medislot/${Environment}/db/password
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+
+  WaitlistProcessorLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/medislot-${Environment}-waitlist-processor
+      RetentionInDays: !Ref LogRetentionDays
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+
+  WaitlistProcessorFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: WaitlistProcessorLogGroup
+    Properties:
+      FunctionName: !Sub medislot-${Environment}-waitlist-processor
+      Description: 'Waitlist Processor: on SlotSeatFreed, holds the seat and offers it to the next patient'
+      Runtime: python3.12
+      Handler: handler.lambda_handler
+      Role: !ImportValue
+        Fn::Sub: medislot-${Environment}-waitlist-processor-role-arn
+      Timeout: 60
+      MemorySize: 512
+      Architectures: [x86_64]
+      Code:
+        S3Bucket: !Ref CodeS3Bucket
+        S3Key: !Ref WaitlistProcessorCodeS3Key
+      VpcConfig:
+        SubnetIds:
+          - !ImportValue
+            Fn::Sub: medislot-${Environment}-lambda-subnet-az1-id
+          - !ImportValue
+            Fn::Sub: medislot-${Environment}-lambda-subnet-az2-id
+        SecurityGroupIds:
+          - !ImportValue
+            Fn::Sub: medislot-${Environment}-lambda-sg-id
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          CONFIG_WAITLIST_HOLD_MINUTES: !Ref WaitlistHoldMinutes
+          CONFIG_BOOKING_RETRY_MAX_ATTEMPTS: !Ref BookingRetryMaxAttempts
+          CONFIG_BOOKING_RETRY_BASE_MS: !Ref BookingRetryBaseMs
+          SCHEDULER_ROLE_ARN: !ImportValue
+            Fn::Sub: medislot-${Environment}-scheduler-invoke-role-arn
+          OFFER_EXPIRY_FUNCTION_ARN: !ImportValue
+            Fn::Sub: medislot-${Environment}-offer-expiry-function-arn
+          SLOTS_TABLE: !ImportValue
+            Fn::Sub: medislot-${Environment}-doctor-slots-table-name
+          SEATS_TABLE: !ImportValue
+            Fn::Sub: medislot-${Environment}-seats-table-name
+          WAITLIST_TABLE: !ImportValue
+            Fn::Sub: medislot-${Environment}-waitlist-table-name
+          HOLD_OFFERS_TABLE: !ImportValue
+            Fn::Sub: medislot-${Environment}-hold-offers-table-name
+          EVENT_BUS_NAME: !ImportValue
+            Fn::Sub: medislot-${Environment}-event-bus-name
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+
+  NotificationLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/medislot-${Environment}-notification
+      RetentionInDays: !Ref LogRetentionDays
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+
+  NotificationFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: NotificationLogGroup
+    Properties:
+      FunctionName: !Sub medislot-${Environment}-notification
+      Description: 'Notification: emails patients and doctors through SNS, once per event (dispatch log)'
+      Runtime: python3.12
+      Handler: handler.lambda_handler
+      Role: !ImportValue
+        Fn::Sub: medislot-${Environment}-notification-role-arn
+      Timeout: 30
+      MemorySize: 512
+      Architectures: [x86_64]
+      Code:
+        S3Bucket: !Ref CodeS3Bucket
+        S3Key: !Ref NotificationCodeS3Key
+      VpcConfig:
+        SubnetIds:
+          - !ImportValue
+            Fn::Sub: medislot-${Environment}-lambda-subnet-az1-id
+          - !ImportValue
+            Fn::Sub: medislot-${Environment}-lambda-subnet-az2-id
+        SecurityGroupIds:
+          - !ImportValue
+            Fn::Sub: medislot-${Environment}-lambda-sg-id
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          CONFIG_WAITLIST_HOLD_MINUTES: !Ref WaitlistHoldMinutes
+          DISPATCH_LOG_TABLE: !ImportValue
+            Fn::Sub: medislot-${Environment}-dispatch-log-table-name
+          PATIENT_TOPIC_ARN: !ImportValue
+            Fn::Sub: medislot-${Environment}-patient-notifications-topic-arn
+          DOCTOR_TOPIC_ARN: !ImportValue
+            Fn::Sub: medislot-${Environment}-doctor-notifications-topic-arn
+          DB_HOST: !ImportValue
+            Fn::Sub: medislot-${Environment}-db-endpoint
+          DB_PORT: !ImportValue
+            Fn::Sub: medislot-${Environment}-db-port
+          DB_NAME: !ImportValue
+            Fn::Sub: medislot-${Environment}-db-name
+          DB_USERNAME_PARAMETER: !Sub /medislot/${Environment}/db/username
+          DB_PASSWORD_PARAMETER: !Sub /medislot/${Environment}/db/password
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+
+  # One rule per consumer, straight to Lambda (no queue). The Notification
+  # Lambda reads every event on the bus; the Waitlist Processor only SlotSeatFreed.
+  NotificationRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub medislot-${Environment}-notification
+      Description: Every MediSlot event goes to the Notification Lambda
+      EventBusName: !ImportValue
+        Fn::Sub: medislot-${Environment}-event-bus-name
+      EventPattern:
+        source:
+          - medislot
+      State: ENABLED
+      Targets:
+        - Id: notification
+          Arn: !GetAtt NotificationFunction.Arn
+          RetryPolicy:
+            MaximumRetryAttempts: 3
+            MaximumEventAgeInSeconds: 3600
+
+  NotificationRuleInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !GetAtt NotificationFunction.Arn
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt NotificationRule.Arn
+
+  WaitlistProcessorRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub medislot-${Environment}-waitlist-processor
+      Description: A freed seat goes to the Waitlist Processor, which offers it to the next patient in line
+      EventBusName: !ImportValue
+        Fn::Sub: medislot-${Environment}-event-bus-name
+      EventPattern:
+        source:
+          - medislot
+        detail-type:
+          - SlotSeatFreed
+      State: ENABLED
+      Targets:
+        - Id: waitlist-processor
+          Arn: !GetAtt WaitlistProcessorFunction.Arn
+          RetryPolicy:
+            MaximumRetryAttempts: 3
+            MaximumEventAgeInSeconds: 3600
+
+  WaitlistProcessorRuleInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !GetAtt WaitlistProcessorFunction.Arn
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt WaitlistProcessorRule.Arn
+
+  # Reschedule saga (architecture box 5): check the rules, claim a seat in the
+  # target slot, move the appointment, release the original seat, publish. If
+  # the move or the release fails for good, Compensate puts things right so the
+  # patient holds exactly one appointment with exactly one seat. Every step is
+  # the Reschedule Starter Lambda and is safe to retry.
+  RescheduleStateMachine:
+    Type: AWS::StepFunctions::StateMachine
+    Properties:
+      StateMachineName: !Sub medislot-${Environment}-reschedule
+      StateMachineType: STANDARD
+      RoleArn: !ImportValue
+        Fn::Sub: medislot-${Environment}-reschedule-workflow-role-arn
+      DefinitionSubstitutions:
+        StepFunction: !GetAtt RescheduleStarterFunction.Arn
+      Definition:
+        Comment: Move an appointment to another slot without ever leaving the patient with zero or two
+        StartAt: CheckRules
+        States:
+          CheckRules:
+            Type: Task
+            Resource: ${StepFunction}
+            Parameters:
+              workflowStep: checkRules
+              appointmentId.$: $.appointmentId
+              patientId.$: $.patientId
+              fromSlotId.$: $.fromSlotId
+              targetSlotId.$: $.targetSlotId
+              correlationId.$: $.correlationId
+            ResultPath: $.check
+            Retry:
+              - ErrorEquals: [States.ALL]
+                IntervalSeconds: 2
+                MaxAttempts: 3
+                BackoffRate: 2
+            Next: RulesAllow
+          RulesAllow:
+            Type: Choice
+            Choices:
+              - Variable: $.check.allowed
+                BooleanEquals: true
+                Next: ClaimTarget
+            Default: NotAllowed
+          NotAllowed:
+            Type: Fail
+            ErrorPath: $.check.code
+            CausePath: $.check.message
+          ClaimTarget:
+            Type: Task
+            Resource: ${StepFunction}
+            Parameters:
+              workflowStep: claimTarget
+              appointmentId.$: $.appointmentId
+              patientId.$: $.patientId
+              fromSlotId.$: $.fromSlotId
+              targetSlotId.$: $.targetSlotId
+              correlationId.$: $.correlationId
+            ResultPath: $.claim
+            Retry:
+              - ErrorEquals: [States.ALL]
+                IntervalSeconds: 2
+                MaxAttempts: 3
+                BackoffRate: 2
+            Next: SeatClaimed
+          SeatClaimed:
+            Type: Choice
+            Choices:
+              - Variable: $.claim.claimed
+                BooleanEquals: true
+                Next: MoveAppointment
+            Default: Abort
+          Abort:
+            Type: Task
+            Resource: ${StepFunction}
+            Parameters:
+              workflowStep: abort
+              appointmentId.$: $.appointmentId
+              correlationId.$: $.correlationId
+            ResultPath: $.abort
+            Retry:
+              - ErrorEquals: [States.ALL]
+                IntervalSeconds: 2
+                MaxAttempts: 3
+                BackoffRate: 2
+            Next: TargetUnavailable
+          TargetUnavailable:
+            Type: Fail
+            ErrorPath: $.claim.code
+            CausePath: $.claim.message
+          MoveAppointment:
+            Type: Task
+            Resource: ${StepFunction}
+            Parameters:
+              workflowStep: moveAppointment
+              appointmentId.$: $.appointmentId
+              patientId.$: $.patientId
+              fromSlotId.$: $.fromSlotId
+              targetSlotId.$: $.targetSlotId
+              correlationId.$: $.correlationId
+            ResultPath: $.moved
+            Retry:
+              - ErrorEquals: [States.ALL]
+                IntervalSeconds: 2
+                MaxAttempts: 3
+                BackoffRate: 2
+            Catch:
+              - ErrorEquals: [States.ALL]
+                ResultPath: $.error
+                Next: Compensate
+            Next: ReleaseOriginal
+          ReleaseOriginal:
+            Type: Task
+            Resource: ${StepFunction}
+            Parameters:
+              workflowStep: releaseOriginal
+              appointmentId.$: $.appointmentId
+              patientId.$: $.patientId
+              fromSlotId.$: $.fromSlotId
+              targetSlotId.$: $.targetSlotId
+              correlationId.$: $.correlationId
+            ResultPath: $.released
+            Retry:
+              - ErrorEquals: [States.ALL]
+                IntervalSeconds: 2
+                MaxAttempts: 3
+                BackoffRate: 2
+            Catch:
+              - ErrorEquals: [States.ALL]
+                ResultPath: $.error
+                Next: Compensate
+            Next: Finish
+          Compensate:
+            Type: Task
+            Resource: ${StepFunction}
+            Parameters:
+              workflowStep: compensate
+              appointmentId.$: $.appointmentId
+              patientId.$: $.patientId
+              fromSlotId.$: $.fromSlotId
+              targetSlotId.$: $.targetSlotId
+              correlationId.$: $.correlationId
+              error.$: $.error.Error
+            ResultPath: $.compensation
+            Retry:
+              - ErrorEquals: [States.ALL]
+                IntervalSeconds: 2
+                MaxAttempts: 5
+                BackoffRate: 2
+            Next: CompensationOutcome
+          CompensationOutcome:
+            Type: Choice
+            Choices:
+              - Variable: $.compensation.outcome
+                StringEquals: ROLLED_FORWARD
+                Next: Finish
+            Default: Compensated
+          Compensated:
+            Type: Fail
+            Error: RescheduleCompensated
+            Cause: The reschedule was undone; the patient keeps the original appointment.
+          Finish:
+            Type: Task
+            Resource: ${StepFunction}
+            Parameters:
+              workflowStep: finish
+              appointmentId.$: $.appointmentId
+              patientId.$: $.patientId
+              fromSlotId.$: $.fromSlotId
+              targetSlotId.$: $.targetSlotId
+              correlationId.$: $.correlationId
+            Retry:
+              - ErrorEquals: [States.ALL]
+                IntervalSeconds: 2
+                MaxAttempts: 3
+                BackoffRate: 2
+            End: true
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+
 Outputs:
   DoctorProfileFunctionArn:
     Value: !GetAtt DoctorProfileFunction.Arn
@@ -1196,3 +1776,35 @@ Outputs:
     Value: !Ref SlotCancelStateMachine
     Export:
       Name: !Sub medislot-${Environment}-slot-cancel-state-machine-arn
+  RescheduleStarterFunctionArn:
+    Value: !GetAtt RescheduleStarterFunction.Arn
+    Export:
+      Name: !Sub medislot-${Environment}-reschedule-starter-function-arn
+  RescheduleStarterFunctionName:
+    Value: !Ref RescheduleStarterFunction
+    Export:
+      Name: !Sub medislot-${Environment}-reschedule-starter-function-name
+  WaitlistFunctionArn:
+    Value: !GetAtt WaitlistFunction.Arn
+    Export:
+      Name: !Sub medislot-${Environment}-waitlist-function-arn
+  WaitlistFunctionName:
+    Value: !Ref WaitlistFunction
+    Export:
+      Name: !Sub medislot-${Environment}-waitlist-function-name
+  WaitlistProcessorFunctionArn:
+    Value: !GetAtt WaitlistProcessorFunction.Arn
+    Export:
+      Name: !Sub medislot-${Environment}-waitlist-processor-function-arn
+  WaitlistProcessorFunctionName:
+    Value: !Ref WaitlistProcessorFunction
+    Export:
+      Name: !Sub medislot-${Environment}-waitlist-processor-function-name
+  NotificationFunctionArn:
+    Value: !GetAtt NotificationFunction.Arn
+    Export:
+      Name: !Sub medislot-${Environment}-notification-function-arn
+  NotificationFunctionName:
+    Value: !Ref NotificationFunction
+    Export:
+      Name: !Sub medislot-${Environment}-notification-function-name

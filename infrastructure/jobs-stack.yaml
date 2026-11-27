@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >-
-  MediSlot scheduled jobs. The slot materialiser Lambda and its daily EventBridge Scheduler schedule. (Offer expiry, reminder and no-show jobs join this stack in Milestone 6.)
+  MediSlot scheduled jobs: the slot materialiser (daily), and the offer expiry, reminder and no-show jobs. Each of the three also has a one-time EventBridge Scheduler schedule per offer or appointment, created at run time by the application Lambdas; the recurring schedules here are the sweepers that catch anything those missed. Every run is safe to repeat.
 
 Parameters:
   Environment:
@@ -17,6 +17,15 @@ Parameters:
   SlotMaterialiserCodeS3Key:
     Type: String
     Description: S3 key of the slot-materialiser package (content-addressed, built by scripts/build_lambdas.py)
+  OfferExpiryCodeS3Key:
+    Type: String
+    Description: S3 key of the offer-expiry package (content-addressed, built by scripts/build_lambdas.py)
+  ReminderCodeS3Key:
+    Type: String
+    Description: S3 key of the reminder package (content-addressed, built by scripts/build_lambdas.py)
+  NoShowCodeS3Key:
+    Type: String
+    Description: S3 key of the no-show package (content-addressed, built by scripts/build_lambdas.py)
 
   LogRetentionDays:
     Type: Number
@@ -35,6 +44,63 @@ Parameters:
     MinValue: 1
     MaxValue: 90
     Description: Rolling window of materialised slots, in days. Keep equal to BookingWindowDays in the app stack.
+
+  OfferExpirySweepExpression:
+    Type: String
+    Default: rate(1 minute)
+    Description: How often the sweeper looks for hold offers past their time (the one-time schedule per offer normally gets there first).
+
+  ReminderSweepExpression:
+    Type: String
+    Default: rate(5 minutes)
+    Description: How often the sweeper looks for reminders that are due and were not sent.
+
+  NoShowSweepExpression:
+    Type: String
+    Default: rate(15 minutes)
+    Description: How often the sweeper looks for confirmed appointments past the no-show time.
+
+  # Business rules (frozen rule set). Each reaches the functions as a CONFIG_* variable.
+  ReminderHours:
+    Type: String
+    Default: '24,2'
+    AllowedPattern: '^[0-9]+(,[0-9]+)*$'
+    Description: Hours before the start at which the patient is reminded. Keep equal to ReminderHours in the app stack.
+
+  ReminderSweepGraceMinutes:
+    Type: Number
+    Default: 30
+    MinValue: 5
+    MaxValue: 240
+    Description: The sweeper only sends a reminder that fell due within this many minutes (older ones are not sent late).
+
+  NoShowGraceMinutes:
+    Type: Number
+    Default: 30
+    MinValue: 1
+    MaxValue: 240
+    Description: Minutes after the slot end at which a still-CONFIRMED appointment becomes NO_SHOW. Keep equal to NoShowGraceMinutes in the app stack.
+
+  WaitlistHoldMinutes:
+    Type: Number
+    Default: 15
+    MinValue: 1
+    MaxValue: 120
+    Description: How long a hold offer reserves its seat. Keep equal to WaitlistHoldMinutes in the app stack.
+
+  BookingRetryMaxAttempts:
+    Type: Number
+    Default: 5
+    MinValue: 1
+    MaxValue: 10
+    Description: Seat attempts under contention (used by the offer sweeper's seat release). Keep equal to the app stack.
+
+  BookingRetryBaseMs:
+    Type: Number
+    Default: 20
+    MinValue: 5
+    MaxValue: 500
+    Description: Base of the exponential backoff between attempts, in milliseconds. Keep equal to the app stack.
 
 Resources:
   SlotMaterialiserLogGroup:
@@ -113,6 +179,241 @@ Resources:
           MaximumRetryAttempts: 3
           MaximumEventAgeInSeconds: 3600
 
+  # ---------------------------------------------------------------------------
+  # Milestone 6 jobs. Each also runs from one-time schedules made at run time;
+  # the recurring schedule below is the sweeper behind them.
+  # ---------------------------------------------------------------------------
+  OfferExpiryLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/medislot-${Environment}-offer-expiry
+      RetentionInDays: !Ref LogRetentionDays
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+
+  OfferExpiryFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: OfferExpiryLogGroup
+    Properties:
+      FunctionName: !Sub medislot-${Environment}-offer-expiry
+      Description: 'Offer Expiry: ends waitlist hold offers past their time and frees the held seat'
+      Runtime: python3.12
+      Handler: handler.lambda_handler
+      Role: !ImportValue
+        Fn::Sub: medislot-${Environment}-offer-expiry-role-arn
+      Timeout: 120
+      MemorySize: 512
+      Architectures: [x86_64]
+      Code:
+        S3Bucket: !Ref CodeS3Bucket
+        S3Key: !Ref OfferExpiryCodeS3Key
+      VpcConfig:
+        SubnetIds:
+          - !ImportValue
+            Fn::Sub: medislot-${Environment}-lambda-subnet-az1-id
+          - !ImportValue
+            Fn::Sub: medislot-${Environment}-lambda-subnet-az2-id
+        SecurityGroupIds:
+          - !ImportValue
+            Fn::Sub: medislot-${Environment}-lambda-sg-id
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          CONFIG_WAITLIST_HOLD_MINUTES: !Ref WaitlistHoldMinutes
+          CONFIG_BOOKING_RETRY_MAX_ATTEMPTS: !Ref BookingRetryMaxAttempts
+          CONFIG_BOOKING_RETRY_BASE_MS: !Ref BookingRetryBaseMs
+          SLOTS_TABLE: !ImportValue
+            Fn::Sub: medislot-${Environment}-doctor-slots-table-name
+          WAITLIST_TABLE: !ImportValue
+            Fn::Sub: medislot-${Environment}-waitlist-table-name
+          HOLD_OFFERS_TABLE: !ImportValue
+            Fn::Sub: medislot-${Environment}-hold-offers-table-name
+          EVENT_BUS_NAME: !ImportValue
+            Fn::Sub: medislot-${Environment}-event-bus-name
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+
+  ReminderLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/medislot-${Environment}-reminder
+      RetentionInDays: !Ref LogRetentionDays
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+
+  ReminderFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: ReminderLogGroup
+    Properties:
+      FunctionName: !Sub medislot-${Environment}-reminder
+      Description: 'Reminder: emails the patient 24 h and 2 h before the appointment (exactly once)'
+      Runtime: python3.12
+      Handler: handler.lambda_handler
+      Role: !ImportValue
+        Fn::Sub: medislot-${Environment}-reminder-role-arn
+      Timeout: 120
+      MemorySize: 512
+      Architectures: [x86_64]
+      Code:
+        S3Bucket: !Ref CodeS3Bucket
+        S3Key: !Ref ReminderCodeS3Key
+      VpcConfig:
+        SubnetIds:
+          - !ImportValue
+            Fn::Sub: medislot-${Environment}-lambda-subnet-az1-id
+          - !ImportValue
+            Fn::Sub: medislot-${Environment}-lambda-subnet-az2-id
+        SecurityGroupIds:
+          - !ImportValue
+            Fn::Sub: medislot-${Environment}-lambda-sg-id
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          CONFIG_REMINDERS_HOURS: !Ref ReminderHours
+          CONFIG_REMINDERS_SWEEP_GRACE_MINUTES: !Ref ReminderSweepGraceMinutes
+          CONFIG_NOSHOW_GRACE_MINUTES: !Ref NoShowGraceMinutes
+          DISPATCH_LOG_TABLE: !ImportValue
+            Fn::Sub: medislot-${Environment}-dispatch-log-table-name
+          PATIENT_TOPIC_ARN: !ImportValue
+            Fn::Sub: medislot-${Environment}-patient-notifications-topic-arn
+          DOCTOR_TOPIC_ARN: !ImportValue
+            Fn::Sub: medislot-${Environment}-doctor-notifications-topic-arn
+          DB_HOST: !ImportValue
+            Fn::Sub: medislot-${Environment}-db-endpoint
+          DB_PORT: !ImportValue
+            Fn::Sub: medislot-${Environment}-db-port
+          DB_NAME: !ImportValue
+            Fn::Sub: medislot-${Environment}-db-name
+          DB_USERNAME_PARAMETER: !Sub /medislot/${Environment}/db/username
+          DB_PASSWORD_PARAMETER: !Sub /medislot/${Environment}/db/password
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+
+  NoShowLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/medislot-${Environment}-no-show
+      RetentionInDays: !Ref LogRetentionDays
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+
+  NoShowFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: NoShowLogGroup
+    Properties:
+      FunctionName: !Sub medislot-${Environment}-no-show
+      Description: 'No-show: marks CONFIRMED appointments NO_SHOW 30 minutes after the slot end'
+      Runtime: python3.12
+      Handler: handler.lambda_handler
+      Role: !ImportValue
+        Fn::Sub: medislot-${Environment}-no-show-role-arn
+      Timeout: 120
+      MemorySize: 512
+      Architectures: [x86_64]
+      Code:
+        S3Bucket: !Ref CodeS3Bucket
+        S3Key: !Ref NoShowCodeS3Key
+      VpcConfig:
+        SubnetIds:
+          - !ImportValue
+            Fn::Sub: medislot-${Environment}-lambda-subnet-az1-id
+          - !ImportValue
+            Fn::Sub: medislot-${Environment}-lambda-subnet-az2-id
+        SecurityGroupIds:
+          - !ImportValue
+            Fn::Sub: medislot-${Environment}-lambda-sg-id
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          CONFIG_NOSHOW_GRACE_MINUTES: !Ref NoShowGraceMinutes
+          EVENT_BUS_NAME: !ImportValue
+            Fn::Sub: medislot-${Environment}-event-bus-name
+          DB_HOST: !ImportValue
+            Fn::Sub: medislot-${Environment}-db-endpoint
+          DB_PORT: !ImportValue
+            Fn::Sub: medislot-${Environment}-db-port
+          DB_NAME: !ImportValue
+            Fn::Sub: medislot-${Environment}-db-name
+          DB_USERNAME_PARAMETER: !Sub /medislot/${Environment}/db/username
+          DB_PASSWORD_PARAMETER: !Sub /medislot/${Environment}/db/password
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+
+  OfferExpirySweepSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub medislot-${Environment}-offer-expiry-sweep
+      Description: 'Sweeper: expire hold offers past their time'
+      ScheduleExpression: !Ref OfferExpirySweepExpression
+      ScheduleExpressionTimezone: UTC
+      FlexibleTimeWindow:
+        Mode: 'OFF'
+      State: ENABLED
+      Target:
+        Arn: !GetAtt OfferExpiryFunction.Arn
+        RoleArn: !ImportValue
+          Fn::Sub: medislot-${Environment}-scheduler-invoke-role-arn
+        Input: '{}'
+        RetryPolicy:
+          MaximumRetryAttempts: 3
+          MaximumEventAgeInSeconds: 3600
+
+  ReminderSweepSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub medislot-${Environment}-reminder-sweep
+      Description: 'Sweeper: send reminders that are due and were not sent'
+      ScheduleExpression: !Ref ReminderSweepExpression
+      ScheduleExpressionTimezone: UTC
+      FlexibleTimeWindow:
+        Mode: 'OFF'
+      State: ENABLED
+      Target:
+        Arn: !GetAtt ReminderFunction.Arn
+        RoleArn: !ImportValue
+          Fn::Sub: medislot-${Environment}-scheduler-invoke-role-arn
+        Input: '{}'
+        RetryPolicy:
+          MaximumRetryAttempts: 3
+          MaximumEventAgeInSeconds: 3600
+
+  NoShowSweepSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub medislot-${Environment}-no-show-sweep
+      Description: 'Sweeper: mark stale CONFIRMED appointments NO_SHOW'
+      ScheduleExpression: !Ref NoShowSweepExpression
+      ScheduleExpressionTimezone: UTC
+      FlexibleTimeWindow:
+        Mode: 'OFF'
+      State: ENABLED
+      Target:
+        Arn: !GetAtt NoShowFunction.Arn
+        RoleArn: !ImportValue
+          Fn::Sub: medislot-${Environment}-scheduler-invoke-role-arn
+        Input: '{}'
+        RetryPolicy:
+          MaximumRetryAttempts: 3
+          MaximumEventAgeInSeconds: 3600
+
 Outputs:
   SlotMaterialiserFunctionArn:
     Value: !GetAtt SlotMaterialiserFunction.Arn
@@ -122,3 +423,15 @@ Outputs:
     Value: !Ref SlotMaterialiserFunction
     Export:
       Name: !Sub medislot-${Environment}-slot-materialiser-function-name
+  OfferExpiryFunctionArn:
+    Value: !GetAtt OfferExpiryFunction.Arn
+    Export:
+      Name: !Sub medislot-${Environment}-offer-expiry-function-arn
+  ReminderFunctionArn:
+    Value: !GetAtt ReminderFunction.Arn
+    Export:
+      Name: !Sub medislot-${Environment}-reminder-function-arn
+  NoShowFunctionArn:
+    Value: !GetAtt NoShowFunction.Arn
+    Export:
+      Name: !Sub medislot-${Environment}-no-show-function-arn

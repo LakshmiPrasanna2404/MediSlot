@@ -205,6 +205,26 @@ Resources:
         Fn::Sub: medislot-${Environment}-slot-cancel-function-arn
       PayloadFormatVersion: '2.0'
 
+  RescheduleIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      Description: Reschedule Starter Lambda (checks the rules and starts the reschedule saga)
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !ImportValue
+        Fn::Sub: medislot-${Environment}-reschedule-starter-function-arn
+      PayloadFormatVersion: '2.0'
+
+  WaitlistIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApi
+      Description: Waitlist Lambda (join, leave, list, accept a hold offer)
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !ImportValue
+        Fn::Sub: medislot-${Environment}-waitlist-function-arn
+      PayloadFormatVersion: '2.0'
+
   # ---------------------------------------------------------------------------
   # Routes. NONE: public. CUSTOM: through the JWT Lambda authorizer.
   # ---------------------------------------------------------------------------
@@ -533,6 +553,56 @@ Resources:
       AuthorizerId: !Ref JwtAuthorizer
       Target: !Sub integrations/${SlotCancelIntegration}
 
+  # Reschedule an appointment to another slot (saga)
+  RescheduleRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: 'PATCH /appointments/{appointmentId}'
+      AuthorizationType: CUSTOM
+      AuthorizerId: !Ref JwtAuthorizer
+      Target: !Sub integrations/${RescheduleIntegration}
+
+  # Join the waitlist of a full slot
+  JoinWaitlistRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: 'POST /slots/{slotId}/waitlist'
+      AuthorizationType: CUSTOM
+      AuthorizerId: !Ref JwtAuthorizer
+      Target: !Sub integrations/${WaitlistIntegration}
+
+  # Leave a waitlist (or turn down a live offer)
+  LeaveWaitlistRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: 'DELETE /slots/{slotId}/waitlist'
+      AuthorizationType: CUSTOM
+      AuthorizerId: !Ref JwtAuthorizer
+      Target: !Sub integrations/${WaitlistIntegration}
+
+  # The caller's waitlists and pending offers
+  ListWaitlistsRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: 'GET /patients/me/waitlists'
+      AuthorizationType: CUSTOM
+      AuthorizerId: !Ref JwtAuthorizer
+      Target: !Sub integrations/${WaitlistIntegration}
+
+  # Accept a hold offer
+  AcceptOfferRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApi
+      RouteKey: 'POST /waitlist-offers/{offerId}/accept'
+      AuthorizationType: CUSTOM
+      AuthorizerId: !Ref JwtAuthorizer
+      Target: !Sub integrations/${WaitlistIntegration}
+
   # ---------------------------------------------------------------------------
   # Stage and access logs
   # ---------------------------------------------------------------------------
@@ -721,6 +791,24 @@ Resources:
     Properties:
       FunctionName: !ImportValue
         Fn::Sub: medislot-${Environment}-slot-cancel-function-arn
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*
+
+  RescheduleInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !ImportValue
+        Fn::Sub: medislot-${Environment}-reschedule-starter-function-arn
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*
+
+  WaitlistInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !ImportValue
+        Fn::Sub: medislot-${Environment}-waitlist-function-arn
       Action: lambda:InvokeFunction
       Principal: apigateway.amazonaws.com
       SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApi}/*

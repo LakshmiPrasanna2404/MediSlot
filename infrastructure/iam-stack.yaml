@@ -667,12 +667,12 @@ Resources:
                   - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:medislot-${Environment}-slot-cancel
                   - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:medislot-${Environment}-slot-cancel:*
 
-  # M6 - Reschedule Starter Lambda (planned)
+  # M6 - Reschedule Starter Lambda: starts the reschedule saga and runs its steps
   RescheduleStarterRole:
     Type: AWS::IAM::Role
     Properties:
       RoleName: !Sub medislot-${Environment}-reschedule-starter-role
-      Description: 'Reschedule Starter Lambda (planned)'
+      Description: 'Reschedule Starter Lambda: starts the reschedule saga and runs its steps'
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -694,13 +694,86 @@ Resources:
                   - states:StartExecution
                 Resource:
                   - !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:medislot-${Environment}-reschedule
+              - Sid: ReadSagaRun
+                Effect: Allow
+                Action:
+                  - states:DescribeExecution
+                Resource:
+                  - !Sub arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:execution:medislot-${Environment}-reschedule:*
+              - Sid: ClaimAndReleaseSeats
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:UpdateItem
+                Resource:
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/medislot-${Environment}-doctor-slots
+              - Sid: SeatItems
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:DeleteItem
+                Resource:
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/medislot-${Environment}-seats
+              - Sid: PublishEvents
+                Effect: Allow
+                Action:
+                  - events:PutEvents
+                Resource:
+                  - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-bus/medislot-${Environment}-events
+              - Sid: MoveSchedules
+                Effect: Allow
+                Action:
+                  - scheduler:CreateSchedule
+                  - scheduler:DeleteSchedule
+                Resource:
+                  - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/medislot-${Environment}-*
+              - Sid: PassSchedulerRole
+                Effect: Allow
+                Action:
+                  - iam:PassRole
+                Resource:
+                  - !GetAtt SchedulerInvokeRole.Arn
+                Condition:
+                  StringEquals:
+                    iam:PassedToService: scheduler.amazonaws.com
 
-  # M6 - Waitlist Lambda: join, leave, list, accept (planned)
+  # M6 - Step Functions runs the reschedule saga with this role: every step is
+  # the Reschedule Starter Lambda.
+  RescheduleWorkflowRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub medislot-${Environment}-reschedule-workflow-role
+      Description: 'Reschedule saga (Step Functions): invokes the Reschedule Starter Lambda'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: states.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: reschedule-workflow-permissions
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: InvokeSteps
+                Effect: Allow
+                Action:
+                  - lambda:InvokeFunction
+                Resource:
+                  - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:medislot-${Environment}-reschedule-starter
+                  - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:medislot-${Environment}-reschedule-starter:*
+
+  # M6 - Waitlist Lambda: join, leave, list, accept
   WaitlistRole:
     Type: AWS::IAM::Role
     Properties:
       RoleName: !Sub medislot-${Environment}-waitlist-role
-      Description: 'Waitlist Lambda: join, leave, list, accept (planned)'
+      Description: 'Waitlist Lambda: join, leave, list, accept'
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -746,7 +819,9 @@ Resources:
               - Sid: SeatItems
                 Effect: Allow
                 Action:
+                  - dynamodb:GetItem
                   - dynamodb:PutItem
+                  - dynamodb:DeleteItem
                 Resource:
                   - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/medislot-${Environment}-seats
               - Sid: PublishEvents
@@ -755,13 +830,29 @@ Resources:
                   - events:PutEvents
                 Resource:
                   - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-bus/medislot-${Environment}-events
+              - Sid: ReminderSchedules
+                Effect: Allow
+                Action:
+                  - scheduler:CreateSchedule
+                  - scheduler:DeleteSchedule
+                Resource:
+                  - !Sub arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule/default/medislot-${Environment}-*
+              - Sid: PassSchedulerRole
+                Effect: Allow
+                Action:
+                  - iam:PassRole
+                Resource:
+                  - !GetAtt SchedulerInvokeRole.Arn
+                Condition:
+                  StringEquals:
+                    iam:PassedToService: scheduler.amazonaws.com
 
-  # M6 - Waitlist Processor: SlotSeatFreed -> hold offer (planned)
+  # M6 - Waitlist Processor: SlotSeatFreed -> hold offer
   WaitlistProcessorRole:
     Type: AWS::IAM::Role
     Properties:
       RoleName: !Sub medislot-${Environment}-waitlist-processor-role
-      Description: 'Waitlist Processor: SlotSeatFreed -> hold offer (planned)'
+      Description: 'Waitlist Processor: SlotSeatFreed -> hold offer'
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -788,6 +879,7 @@ Resources:
                 Action:
                   - dynamodb:Query
                   - dynamodb:UpdateItem
+                  - dynamodb:DeleteItem
                 Resource:
                   - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/medislot-${Environment}-waitlist
                   - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/medislot-${Environment}-waitlist/index/*
@@ -799,6 +891,12 @@ Resources:
                 Resource:
                   - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/medislot-${Environment}-hold-offers
                   - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/medislot-${Environment}-hold-offers/index/*
+              - Sid: SeatCheck
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                Resource:
+                  - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/medislot-${Environment}-seats
               - Sid: PublishEvents
                 Effect: Allow
                 Action:
@@ -821,12 +919,12 @@ Resources:
                   StringEquals:
                     iam:PassedToService: scheduler.amazonaws.com
 
-  # M6 - Notification Lambda: exactly-once SNS dispatch (planned)
+  # M6 - Notification Lambda: exactly-once SNS dispatch
   NotificationRole:
     Type: AWS::IAM::Role
     Properties:
       RoleName: !Sub medislot-${Environment}-notification-role
-      Description: 'Notification Lambda: exactly-once SNS dispatch (planned)'
+      Description: 'Notification Lambda: exactly-once SNS dispatch'
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -857,12 +955,12 @@ Resources:
                 Resource:
                   - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:medislot-${Environment}-*
 
-  # M6 - Offer Expiry job (planned)
+  # M6 - Offer Expiry job
   OfferExpiryRole:
     Type: AWS::IAM::Role
     Properties:
       RoleName: !Sub medislot-${Environment}-offer-expiry-role
-      Description: 'Offer Expiry job (planned)'
+      Description: 'Offer Expiry job'
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -883,6 +981,7 @@ Resources:
                   - dynamodb:GetItem
                   - dynamodb:UpdateItem
                   - dynamodb:Query
+                  - dynamodb:Scan
                 Resource:
                   - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/medislot-${Environment}-hold-offers
                   - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/medislot-${Environment}-hold-offers/index/*
@@ -906,12 +1005,12 @@ Resources:
                 Resource:
                   - !Sub arn:${AWS::Partition}:events:${AWS::Region}:${AWS::AccountId}:event-bus/medislot-${Environment}-events
 
-  # M6 - Reminder job (planned)
+  # M6 - Reminder job
   ReminderRole:
     Type: AWS::IAM::Role
     Properties:
       RoleName: !Sub medislot-${Environment}-reminder-role
-      Description: 'Reminder job (planned)'
+      Description: 'Reminder job'
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -932,6 +1031,7 @@ Resources:
                 Action:
                   - dynamodb:GetItem
                   - dynamodb:PutItem
+                  - dynamodb:DeleteItem
                 Resource:
                   - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/medislot-${Environment}-dispatch-log
               - Sid: Publish
@@ -941,12 +1041,12 @@ Resources:
                 Resource:
                   - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:medislot-${Environment}-*
 
-  # M6 - No-show job (planned)
+  # M6 - No-show job
   NoShowRole:
     Type: AWS::IAM::Role
     Properties:
       RoleName: !Sub medislot-${Environment}-no-show-role
-      Description: 'No-show job (planned)'
+      Description: 'No-show job'
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -1426,6 +1526,10 @@ Outputs:
     Value: !GetAtt SlotCancelWorkflowRole.Arn
     Export:
       Name: !Sub medislot-${Environment}-slot-cancel-workflow-role-arn
+  RescheduleWorkflowRoleArn:
+    Value: !GetAtt RescheduleWorkflowRole.Arn
+    Export:
+      Name: !Sub medislot-${Environment}-reschedule-workflow-role-arn
   RescheduleStarterRoleArn:
     Value: !GetAtt RescheduleStarterRole.Arn
     Export:

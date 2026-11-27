@@ -1,9 +1,11 @@
 ---
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >-
-  MediSlot event bus (Milestone 5). The custom EventBridge bus that Booking,
-  Cancel, Outcome and Slot Cancel publish their domain events to. Nothing
-  consumes the events yet; the consumers arrive in Milestone 6.
+  MediSlot event bus and notification topics. The custom EventBridge bus that
+  Booking, Cancel, Outcome, Slot Cancel, the reschedule saga and the waitlist
+  publish their domain events to (the rules that read it are in the app stack),
+  and the two SNS topics the Notification and Reminder Lambdas publish to, one
+  per recipient type.
 
 Parameters:
   Environment:
@@ -13,9 +15,21 @@ Parameters:
       - prod
     Description: Deployment environment
 
+  NotificationEmail:
+    Type: String
+    Default: ''
+    Description: >-
+      Optional e-mail address subscribed to both notification topics, to see the
+      messages arrive. Leave empty to publish to the topics only (messages are
+      verified on the topic; real delivery is out of scope). The address must
+      confirm the subscription e-mail from SNS.
+
+Conditions:
+  HasNotificationEmail: !Not [!Equals [!Ref NotificationEmail, '']]
+
 Resources:
   # Every MediSlot domain event: source "medislot", detail-type = event type,
-  # detail = {eventId, eventType, occurredAt, correlationId, detail}.
+  # detail = {eventId, eventType, occurredAt, correlationId, data}.
   EventBus:
     Type: AWS::Events::EventBus
     Properties:
@@ -26,6 +40,49 @@ Resources:
         - Key: Environment
           Value: !Ref Environment
 
+  # Notifications for patients: booking, reschedule, cancellation, waitlist
+  # offers and the 24 h / 2 h reminders. AWS-managed key (aws/sns) only.
+  PatientNotificationsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub medislot-${Environment}-patient-notifications
+      DisplayName: MediSlot patient notifications
+      KmsMasterKeyId: alias/aws/sns
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+
+  # Notifications for doctors: new, rescheduled and cancelled appointments.
+  DoctorNotificationsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub medislot-${Environment}-doctor-notifications
+      DisplayName: MediSlot doctor notifications
+      KmsMasterKeyId: alias/aws/sns
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+
+  PatientNotificationsEmail:
+    Type: AWS::SNS::Subscription
+    Condition: HasNotificationEmail
+    Properties:
+      TopicArn: !Ref PatientNotificationsTopic
+      Protocol: email
+      Endpoint: !Ref NotificationEmail
+
+  DoctorNotificationsEmail:
+    Type: AWS::SNS::Subscription
+    Condition: HasNotificationEmail
+    Properties:
+      TopicArn: !Ref DoctorNotificationsTopic
+      Protocol: email
+      Endpoint: !Ref NotificationEmail
+
 Outputs:
   EventBusName:
     Value: !Ref EventBus
@@ -35,3 +92,11 @@ Outputs:
     Value: !GetAtt EventBus.Arn
     Export:
       Name: !Sub medislot-${Environment}-event-bus-arn
+  PatientNotificationsTopicArn:
+    Value: !Ref PatientNotificationsTopic
+    Export:
+      Name: !Sub medislot-${Environment}-patient-notifications-topic-arn
+  DoctorNotificationsTopicArn:
+    Value: !Ref DoctorNotificationsTopic
+    Export:
+      Name: !Sub medislot-${Environment}-doctor-notifications-topic-arn

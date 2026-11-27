@@ -100,8 +100,10 @@ Parameters:
 
   EnableSNSEndpoint:
     Type: String
-    Description: SNS interface endpoint for notification publishing (needed from Milestone 6).
-    Default: 'false'
+    Description: >-
+      SNS interface endpoint (Milestone 6). The Notification and Reminder Lambdas
+      publish to the patient and doctor topics.
+    Default: 'true'
     AllowedValues:
       - 'true'
       - 'false'
@@ -119,8 +121,8 @@ Parameters:
   EnableStepFunctionsEndpoint:
     Type: String
     Description: >-
-      Step Functions interface endpoint (Milestone 5). The Slot Cancel Lambda starts
-      the slot-cancel workflow and reads how its run ended.
+      Step Functions interface endpoint. The Slot Cancel and Reschedule Starter Lambdas
+      start their workflows and read how the runs ended.
     Default: 'true'
     AllowedValues:
       - 'true'
@@ -157,9 +159,10 @@ Parameters:
   EnableSchedulerEndpoint:
     Type: String
     Description: >-
-      EventBridge Scheduler interface endpoint. Only needed if Lambdas create or delete
-      schedules at runtime. Not needed for the recurring sweepers.
-    Default: 'false'
+      EventBridge Scheduler interface endpoint (Milestone 6). Booking, Cancel, the
+      reschedule saga and the Waitlist Lambdas create and delete the one-time
+      reminder, no-show and offer-expiry schedules.
+    Default: 'true'
     AllowedValues:
       - 'true'
       - 'false'
