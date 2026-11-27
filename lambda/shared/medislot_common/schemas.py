@@ -91,6 +91,7 @@ AVAILABILITY_REPLACE = _object(
 BLACKOUT_CREATE = _object({"date": DATE, "reason": STRING}, ["date"])
 
 BOOKING = _object({"slot_id": {"type": "string", "minLength": 1, "maxLength": 120}}, ["slot_id"])
+RESCHEDULE = _object({"slot_id": {"type": "string", "minLength": 1, "maxLength": 120}}, ["slot_id"])
 OUTCOME = _object({"outcome": {"type": "string", "enum": ["COMPLETED", "NO_SHOW"]}}, ["outcome"])
 SLOT_CANCEL = _object({"reason": {"type": "string", "maxLength": 255}})
 
@@ -110,6 +111,7 @@ ROUTE_BODIES = {
     "POST /doctors/me/blackouts": BLACKOUT_CREATE,
     "PUT /patients/me": PATIENT_PROFILE_UPDATE,
     "POST /appointments": BOOKING,
+    "PATCH /appointments/{appointmentId}": RESCHEDULE,
     "POST /doctors/me/appointments/{appointmentId}/outcome": OUTCOME,
     "POST /doctors/me/slots/{slotId}/cancel": SLOT_CANCEL,
 }

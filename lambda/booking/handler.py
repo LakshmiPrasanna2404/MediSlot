@@ -19,7 +19,9 @@ Booking, in order:
    * the appointment row is inserted (CONFIRMED, the fee at booking time).
    If anything after the seat claim fails, the seat is given back.
 4. After commit: AppointmentBooked is published (a failed publish never undoes
-   the booking).
+   the booking), and the one-time reminder (24 h, 2 h) and no-show schedules
+   are created (medislot_common.schedules; the recurring sweepers cover a
+   schedule that could not be made).
 """
 
 import uuid
@@ -27,7 +29,7 @@ from datetime import UTC, datetime
 
 import pymysql
 
-from medislot_common import appointments, config, db, events, idempotency, logs, profiles, refunds, slots
+from medislot_common import appointments, config, db, events, idempotency, logs, profiles, refunds, schedules, slots
 from medislot_common.http import APIError, api_handler, header, identity, parse_body, path_param, query
 from medislot_common.validation import uuid_value
 
@@ -109,6 +111,7 @@ def _book(caller, patient, slot_id, idempotency_key):
     logs.info("appointment booked", appointmentId=appointment_id, slotId=slot_id, doctorId=doctor_id,
               consultationTypeId=type_id, fee=row["consultation_fee"])
     events.publish((events.BOOKED, appointments.event_detail(row)))
+    schedules.for_appointment(appointment_id, row["slot_start_utc"], row["slot_end_utc"])
     return 201, {"appointment": appointments.view(row)}
 
 

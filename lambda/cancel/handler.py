@@ -7,8 +7,10 @@
    time left before the start (medislot_common.refunds); the status becomes
    CANCELLED_BY_PATIENT and one refund_ledger row is written.
 2. After commit: the seat is given back in DynamoDB (seat deleted, bookedCount
-   - 1, in one transaction), and AppointmentCancelled and SlotSeatFreed are
-   published.
+   - 1, in one transaction), AppointmentCancelled and SlotSeatFreed are
+   published (SlotSeatFreed makes the Waitlist Processor offer the seat to the
+   first waitlisted patient), and the appointment's reminder and no-show
+   schedules are deleted.
 
 A second cancel of the same appointment gets 409: the status change is
 conditional and the ledger has one row per appointment, so nothing is
@@ -17,7 +19,7 @@ refunded twice.
 
 from datetime import UTC, datetime
 
-from medislot_common import appointments, db, events, logs, profiles, refunds
+from medislot_common import appointments, db, events, logs, profiles, refunds, schedules
 from medislot_common.http import APIError, api_handler, identity, path_param
 from medislot_common.validation import uuid_value
 
@@ -65,6 +67,7 @@ def cancel(event):
             row, cancelledBy="patient", refundPercent=refund["refund_percent"], refundAmount=refund["refund_amount"])),
         (events.SEAT_FREED, {"slotId": row["slot_id"], "doctorId": row["doctor_id"], "seatsFreed": 1 if released else 0}),
     )
+    schedules.delete_for_appointment(appointment_id)
     return 200, {"appointment": appointments.view(row), "refund": refunds.view(ledger)}
 
 

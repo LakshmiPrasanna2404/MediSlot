@@ -5,8 +5,9 @@ Every event has the same envelope, which EventBridge carries as the event detail
     {"eventId", "eventType", "occurredAt", "correlationId", "data": {...}}
 
 Source is "medislot" and the detail-type is the event type, so rules can match
-on either. Milestone 5 only publishes; the consumers (notifications, the
-waitlist processor) arrive in Milestone 6.
+on either. Two consumers read the bus (one EventBridge rule each, straight to
+Lambda): the Notification Lambda (every event) and the Waitlist Processor
+(SlotSeatFreed).
 
 publish() never fails the request that calls it: the change it reports is
 already committed in the database. A failed publish is logged as an error with
@@ -24,10 +25,13 @@ from . import config, logs
 SOURCE = "medislot"
 BOOKED = "AppointmentBooked"
 CANCELLED = "AppointmentCancelled"
+RESCHEDULED = "AppointmentRescheduled"
 COMPLETED = "AppointmentCompleted"
 NO_SHOW = "AppointmentNoShow"
 SEAT_FREED = "SlotSeatFreed"
 SLOT_CANCELLED = "SlotCancelled"
+OFFER_ISSUED = "WaitlistOfferIssued"
+OFFER_EXPIRED = "WaitlistOfferExpired"
 
 
 def _default(value):
