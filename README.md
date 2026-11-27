@@ -5,10 +5,26 @@ Built with API Gateway, Lambda (Python 3.12), RDS MySQL, DynamoDB, S3, SSM Param
 Scheduler and an EC2-hosted Flask web app. Everything is deployed with CloudFormation change sets from GitHub
 Actions.
 
-**Status: Milestones 1–4 complete.** Authentication, the doctor domain (profiles, consultation types,
-availability, blackouts, slot generation, schedule) and the patient domain (profiles, doctor search, public doctor
-profile, slot browser) are deployed. Booking, cancellation, refunds, rescheduling, the waitlist and notifications
-follow in Milestones 5–6; their design is in `docs/design/`.
+**Status: Milestones 1–6 complete.** Authentication, the doctor domain (profiles, consultation types,
+availability, blackouts, slot generation, schedule), the patient domain (profiles, doctor search, public doctor
+profile, slot browser), the booking engine (optimistic seat claims, idempotent booking, cancellation by tier, the
+refund ledger, doctor slot cancel with the slot-cancel workflow), and now the rest of the design:
+
+- **Reschedule saga** (`lambda/reschedule_starter`, Step Functions `medislot-<env>-reschedule`): claim a seat in the
+  target slot, move the appointment, release the original seat, publish. A failed move or release is compensated so
+  the patient always holds exactly one appointment with exactly one seat.
+- **Waitlist and hold offers** (`lambda/waitlist`, `lambda/waitlist_processor`, `lambda/offer_expiry`): a freed seat
+  (`SlotSeatFreed`) is held under the same optimistic version check as booking and offered to the first patient in
+  line for the hold time; an expired offer passes the seat on.
+- **Notifications** (`lambda/notification`, `lambda/reminder`): every event on the bus goes to one Lambda that
+  publishes to the patient and doctor SNS topics once (dispatch log); reminders go out 24 h and 2 h before.
+- **No-show** (`lambda/no_show`): a CONFIRMED appointment 30 minutes after its slot end becomes NO_SHOW.
+- Offer expiry, reminders and no-show run from one-time EventBridge Scheduler schedules made at run time, with a
+  recurring sweeper behind each; every run is safe to repeat.
+- The patient web app has reschedule and waitlist pages and a "Join waitlist" button on full slots.
+
+Rules (hold minutes, reschedule limits, reminder hours, no-show grace, waitlist cap) are stack parameters and reach
+the functions as `CONFIG_*` variables.
 
 ## Documentation
 
