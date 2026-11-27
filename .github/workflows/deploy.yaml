@@ -3,10 +3,13 @@ name: MediSlot CloudFormation CI/CD Pipeline
 # One workflow for everything.
 #   Pull request into main: Lint.
 #   Push to main (or Run workflow): Lint, then one job per stack, each a
-#   CloudFormation change set: network, data, iam, auth, jobs, events, app,
+#   CloudFormation change set: network, data, iam, auth, events, jobs, app,
 #   then the database migrations, the HTTP API and the web app. events (the
-#   event bus) comes before app because Booking, Cancel, Outcome and Slot
-#   Cancel publish to it; the web app comes last because it needs the API's URL.
+#   event bus and the SNS topics) comes before jobs and app because the jobs
+#   and the application Lambdas publish to them, and jobs comes before app
+#   because Booking, Cancel, the reschedule saga and the waitlist create
+#   one-time schedules that invoke the jobs; the web app comes last because it
+#   needs the API's URL.
 #
 # AWS access is the AWS_ROLE_ARN repository secret (GitHub OIDC). network,
 # data and iam are deployed with that role; every other stack through the
@@ -104,8 +107,8 @@ jobs:
           --param "Environment=${ENVIRONMENT}"
           --param "S3PrefixListId=${{ steps.prefix.outputs.s3 }}"
           --param "DynamoDBPrefixListId=${{ steps.prefix.outputs.dynamodb }}"
-          --param EnableSNSEndpoint=false --param EnableEventBridgeEndpoint=true
-          --param EnableStepFunctionsEndpoint=true --param EnableSchedulerEndpoint=false
+          --param EnableSNSEndpoint=true --param EnableEventBridgeEndpoint=true
+          --param EnableStepFunctionsEndpoint=true --param EnableSchedulerEndpoint=true
           --protect MediSlotVPC --protect PublicSubnet
           --protect PrivateLambdaSubnetAZ1 --protect PrivateLambdaSubnetAZ2
           --protect PrivateRDSSubnetAZ1 --protect PrivateRDSSubnetAZ2
@@ -193,7 +196,7 @@ jobs:
 
   deploy-jobs:
     name: Deploy Scheduled Jobs
-    needs: deploy-auth
+    needs: deploy-events
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -211,16 +214,19 @@ jobs:
           mkdir -p build
           curl -sSfL -o build/rds-ca-bundle.pem https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem
           python scripts/build_lambdas.py --env "$ENVIRONMENT" --ca-bundle build/rds-ca-bundle.pem --upload "$ARTIFACT_BUCKET"
-      - name: Jobs (slot materialiser and its daily schedule)
+      - name: Jobs (slot materialiser, offer expiry, reminder, no-show and their schedules)
         run: >-
           python scripts/cfn_deploy.py --stack "medislot-${ENVIRONMENT}-jobs"
           --template infrastructure/jobs-stack.yaml --bucket "$ARTIFACT_BUCKET" --role-arn "$EXECUTION_ROLE"
           --param "Environment=${ENVIRONMENT}" --param "CodeS3Bucket=$ARTIFACT_BUCKET"
           --param "SlotMaterialiserCodeS3Key=$(jq -r '.functions["slot-materialiser"]' build/manifest.json)"
+          --param "OfferExpiryCodeS3Key=$(jq -r '.functions["offer-expiry"]' build/manifest.json)"
+          --param "ReminderCodeS3Key=$(jq -r '.functions.reminder' build/manifest.json)"
+          --param "NoShowCodeS3Key=$(jq -r '.functions["no-show"]' build/manifest.json)"
 
   deploy-events:
     name: Deploy Event Bus
-    needs: deploy-jobs
+    needs: deploy-auth
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -233,7 +239,7 @@ jobs:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
       - run: bash scripts/ci/aws_context.sh
-      - name: Events (the MediSlot event bus)
+      - name: Events (the MediSlot event bus and the notification topics)
         run: >-
           python scripts/cfn_deploy.py --stack "medislot-${ENVIRONMENT}-events"
           --template infrastructure/events-stack.yaml --bucket "$ARTIFACT_BUCKET" --role-arn "$EXECUTION_ROLE"
@@ -241,7 +247,7 @@ jobs:
 
   deploy-app:
     name: Deploy Doctor and Patient Lambdas
-    needs: deploy-events
+    needs: deploy-jobs
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -278,6 +284,10 @@ jobs:
           --param "RefundHistoryCodeS3Key=$(jq -r '.functions["refund-history"]' build/manifest.json)"
           --param "OutcomeCodeS3Key=$(jq -r '.functions.outcome' build/manifest.json)"
           --param "SlotCancelCodeS3Key=$(jq -r '.functions["slot-cancel"]' build/manifest.json)"
+          --param "RescheduleStarterCodeS3Key=$(jq -r '.functions["reschedule-starter"]' build/manifest.json)"
+          --param "WaitlistCodeS3Key=$(jq -r '.functions.waitlist' build/manifest.json)"
+          --param "WaitlistProcessorCodeS3Key=$(jq -r '.functions["waitlist-processor"]' build/manifest.json)"
+          --param "NotificationCodeS3Key=$(jq -r '.functions.notification' build/manifest.json)"
 
   migrate-db:
     name: Database Migrations
