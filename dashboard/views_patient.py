@@ -1,8 +1,10 @@
 """Patient dashboard (/patient/*): doctor search, doctor profile with slot browser, booking,
-own appointments with cancellation, refund history, own profile."""
+own appointments with cancellation and rescheduling, waitlists with hold offers, refund history,
+own profile."""
 
 import uuid
 from datetime import date, datetime, timedelta
+from urllib.parse import quote
 
 from flask import Blueprint, flash, redirect, render_template, request, url_for
 
@@ -155,6 +157,117 @@ def cancel(appointment_id):
                    f"so the full ₹{kept:,.2f} is kept as a cancellation fee.")
     flash(message, "success")
     return redirect(url_for("patient.appointments"))
+
+
+RESCHEDULE_DAYS = 14  # how far ahead the reschedule page looks for another slot
+
+
+@bp.get("/appointments/<appointment_id>/reschedule")
+@role_required("patient")
+def reschedule(appointment_id):
+    try:
+        appointment = api_client.call("GET", f"/appointments/{appointment_id}")["appointment"]
+    except ApiError as exc:
+        flash(exc.message, "error")
+        return redirect(url_for("patient.appointments"))
+    if appointment["status"] != "CONFIRMED":
+        flash("Only a confirmed appointment can be rescheduled.", "warning")
+        return redirect(url_for("patient.appointments"))
+    today = date.today()
+    params = {"from": today.isoformat(), "to": (today + timedelta(days=RESCHEDULE_DAYS)).isoformat(),
+              "consultationTypeId": appointment["consultation_type_id"]}
+    options = []
+    try:
+        found = api_client.call("GET", f"/doctors/{appointment['doctor']['doctor_id']}/slots", params=params)
+        options = [slot for slot in found["slots"]
+                   if slot.get("free_seats", 0) > 0 and slot["slot_id"] != appointment["slot_id"]]
+    except ApiError as exc:
+        flash(exc.message, "error")
+    by_day = {}
+    for slot in options:
+        by_day.setdefault(slot["local_start"][:10], []).append(slot)
+    return render_template("patient/reschedule.html", appointment=appointment, slots_by_day=by_day)
+
+
+@bp.post("/appointments/<appointment_id>/reschedule")
+@role_required("patient")
+def reschedule_confirm(appointment_id):
+    slot_id = request.form.get("slot_id", "")
+    try:
+        result = api_client.call("PATCH", f"/appointments/{appointment_id}", {"slot_id": slot_id})
+    except ApiError as exc:
+        weblog.warning("reschedule failed", appointmentId=appointment_id, slotId=slot_id, apiStatus=exc.status,
+                       apiError=exc.message)
+        flash(exc.message, "error")
+        return redirect(url_for("patient.reschedule", appointment_id=appointment_id))
+    if result.get("status") == "IN_PROGRESS":
+        weblog.info("reschedule in progress", appointmentId=appointment_id, slotId=slot_id)
+        flash(result.get("message") or "Your reschedule is being processed.", "warning")
+        return redirect(url_for("patient.appointments"))
+    moved = result["appointment"]
+    weblog.info("appointment rescheduled", appointmentId=appointment_id, slotId=moved.get("slot_id"),
+                rescheduleCount=moved.get("reschedule_count"))
+    flash("Rescheduled. Your appointment is now on the new time.", "success")
+    return redirect(url_for("patient.appointments", highlight=appointment_id))
+
+
+@bp.get("/waitlists")
+@role_required("patient")
+def waitlists():
+    data = {"waitlists": [], "max_waitlists": None}
+    try:
+        data = api_client.call("GET", "/patients/me/waitlists")
+    except ApiError as exc:
+        flash(exc.message, "error")
+    return render_template("patient/waitlists.html", data=data)
+
+
+@bp.post("/waitlist/join")
+@role_required("patient")
+def waitlist_join():
+    slot_id = request.form.get("slot_id", "")
+    doctor_id = slot_id.partition("#")[0]
+    try:
+        result = api_client.call("POST", f"/slots/{quote(slot_id, safe='')}/waitlist")
+    except ApiError as exc:
+        weblog.warning("waitlist join failed", slotId=slot_id, apiStatus=exc.status, apiError=exc.message)
+        flash(exc.message, "error")
+        return redirect(url_for("patient.doctor", doctor_id=doctor_id) if doctor_id else url_for("patient.search"))
+    place = (result.get("waitlist") or {}).get("position")
+    weblog.info("waitlist joined", slotId=slot_id, position=place)
+    where = f" (place {place})" if place else ""
+    flash(f"You are on the waitlist{where}. If a seat opens, it is held for you for a short time to accept.", "success")
+    return redirect(url_for("patient.waitlists"))
+
+
+@bp.post("/waitlist/leave")
+@role_required("patient")
+def waitlist_leave():
+    slot_id = request.form.get("slot_id", "")
+    try:
+        api_client.call("DELETE", f"/slots/{quote(slot_id, safe='')}/waitlist")
+    except ApiError as exc:
+        weblog.warning("waitlist leave failed", slotId=slot_id, apiStatus=exc.status, apiError=exc.message)
+        flash(exc.message, "error")
+    else:
+        weblog.info("waitlist left", slotId=slot_id)
+        flash("You left the waitlist.", "success")
+    return redirect(url_for("patient.waitlists"))
+
+
+@bp.post("/waitlist/offers/<offer_id>/accept")
+@role_required("patient")
+def waitlist_accept(offer_id):
+    try:
+        result = api_client.call("POST", f"/waitlist-offers/{offer_id}/accept")
+    except ApiError as exc:
+        weblog.warning("offer accept failed", offerId=offer_id, apiStatus=exc.status, apiError=exc.message)
+        flash(exc.message, "error")
+        return redirect(url_for("patient.waitlists"))
+    appointment = result["appointment"]
+    weblog.info("hold offer accepted", offerId=offer_id, appointmentId=appointment["appointment_id"])
+    flash("The seat is yours. Your appointment is confirmed.", "success")
+    return redirect(url_for("patient.appointments", highlight=appointment["appointment_id"]))
 
 
 @bp.get("/refunds")
