@@ -42,6 +42,13 @@ FUNCTIONS = {
     "refund-history": "refund_history",
     "outcome": "outcome",
     "slot-cancel": "slot_cancel",
+    "reschedule-starter": "reschedule_starter",
+    "waitlist": "waitlist",
+    "waitlist-processor": "waitlist_processor",
+    "notification": "notification",
+    "offer-expiry": "offer_expiry",
+    "reminder": "reminder",
+    "no-show": "no_show",
 }
 NO_DATABASE = {"authorizer"}
 PLATFORMS = ["manylinux2014_x86_64", "manylinux_2_28_x86_64", "manylinux_2_34_x86_64"]
