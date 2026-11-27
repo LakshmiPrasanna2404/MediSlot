@@ -56,7 +56,7 @@
         <button type="submit" class="button">Show</button>
       </form>
     </div>
-    <div class="note">{{ icon('info') }}<span>Times are in the doctor's time zone ({{ timezone }}). Choose a time to book it.</span></div>
+    <div class="note">{{ icon('info') }}<span>Times are in the doctor's time zone ({{ timezone }}). Choose a time to book it. A full slot has a waitlist: join it and you get the seat if one opens.</span></div>
     {% for day, day_slots in slots_by_day.items() %}
       {% set open_count = day_slots|selectattr('free_seats')|list|length %}
       <h3 class="day-label">{{ day|long_date }} <small>{{ open_count }} open</small></h3>
@@ -68,6 +68,11 @@
             <span class="slot-type">{{ s.consultation_type_name }}</span>
             <span class="slot-fee">{{ s.fee|money }}</span>
             <span class="slot-seats">Full</span>
+            <form method="post" action="{{ url_for('patient.waitlist_join') }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="hidden" name="slot_id" value="{{ s.slot_id }}">
+              <button type="submit" class="link-button">{{ icon('users', 14) }}Join waitlist</button>
+            </form>
           </div>
           {% else %}
           <a class="slot bookable" href="{{ url_for('patient.book', slot_id=s.slot_id) }}"

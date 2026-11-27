@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Reschedule · MediSlot{% endblock %}
+{% block content %}
+<a class="back-link" href="{{ url_for('patient.appointments') }}">{{ icon('arrow-left', 16) }}Back to my appointments</a>
+
+<div class="page-head">
+  <div>
+    <h1>Reschedule</h1>
+    <p>{{ appointment.consultation_type_name }} with Dr. {{ appointment.doctor|person_name }}, now on
+      {{ appointment.local_start|long_date }}, {{ appointment.local_start|local_time }} ({{ appointment.timezone }}).</p>
+  </div>
+</div>
+
+<div class="note">{{ icon('info') }}<span>You can move to another time with the same doctor and consultation type. The fee stays the same, there is no refund or extra charge, and you keep your current time until the new one is confirmed. An appointment can only be rescheduled a limited number of times, and not close to its start; you are told if it cannot be moved.</span></div>
+
+<section class="card">
+  {% for day, day_slots in slots_by_day.items() %}
+    <h3 class="day-label">{{ day|long_date }} <small>{{ day_slots|length }} open</small></h3>
+    <div class="slot-grid">
+      {% for s in day_slots %}
+        <form method="post" action="{{ url_for('patient.reschedule_confirm', appointment_id=appointment.appointment_id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="slot_id" value="{{ s.slot_id }}">
+          <button type="submit" class="slot bookable" aria-label="Move to {{ s.local_start|local_time }}, {{ day|long_date }}">
+            <span class="slot-time">{{ s.local_start|local_time }}</span>
+            <span class="slot-type">{{ s.consultation_type_name }}</span>
+            <span class="slot-seats">{{ s.free_seats }} of {{ s.capacity }} free</span>
+          </button>
+        </form>
+      {% endfor %}
+    </div>
+  {% else %}
+    <div class="empty">
+      {{ icon('calendar', 24) }}
+      <p><strong>No other open slots in the next two weeks.</strong> Check back later; your appointment stays as it is.</p>
+    </div>
+  {% endfor %}
+</section>
+{% endblock %}

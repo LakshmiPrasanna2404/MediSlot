@@ -25,6 +25,7 @@
             <span>{{ icon('clock', 14) }}{{ a.local_start|long_date }}, {{ a.local_start|local_time }} to {{ a.local_end|local_time }}</span>
             {% if a.doctor.hospital_name %}<span>{{ icon('hospital', 14) }}{{ a.doctor.hospital_name }}{% if a.doctor.city %}, {{ a.doctor.city }}{% endif %}</span>{% endif %}
             <span class="num">{{ a.consultation_fee|money }}</span>
+            {% if a.reschedule_count %}<span>{{ icon('calendar-check', 14) }}Rescheduled {{ a.reschedule_count }} time{{ 's' if a.reschedule_count != 1 }}</span>{% endif %}
           </span>
           {% if a.refund %}
             <span class="refund-line">
@@ -36,6 +37,7 @@
         <span class="appointment-side">
           <span class="chip status-{{ a.status|lower }}">{{ a.status|status_label }}</span>
           {% if a.can_cancel %}
+            <a class="link-button" href="{{ url_for('patient.reschedule', appointment_id=a.appointment_id) }}">{{ icon('calendar', 16) }}Reschedule</a>
             {% set preview = a.refund_if_cancelled_now %}
             <details class="confirm">
               <summary class="link-button danger">{{ icon('x-circle', 16) }}Cancel</summary>

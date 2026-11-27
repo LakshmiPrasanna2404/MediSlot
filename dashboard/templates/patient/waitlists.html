@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}My waitlists · MediSlot{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>My waitlists</h1>
+    <p>When a seat opens, the first patient in line gets it held for a short time to accept.{% if data.max_waitlists %} You can be on {{ data.max_waitlists }} waitlists at once.{% endif %}</p>
+  </div>
+</div>
+
+<section class="card">
+  {% if data.waitlists %}
+    <ul class="plain-list appointment-list">
+    {% for w in data.waitlists %}
+      {% set parts = (w.local_start|long_date).split(' ') %}
+      <li class="appointment{{ ' just-booked' if w.offer }}">
+        <span class="date-tile" aria-hidden="true"><b>{{ parts[1] }}</b><span>{{ parts[2][:3] }}</span></span>
+        <span class="item-main">
+          <span class="item-title">{{ w.consultation_type_name }} with Dr. {{ w.doctor|person_name }}</span>
+          <span class="item-meta">
+            <span>{{ icon('clock', 14) }}{{ w.local_start|long_date }}, {{ w.local_start|local_time }} ({{ w.timezone }})</span>
+            {% if w.doctor.hospital_name %}<span>{{ icon('hospital', 14) }}{{ w.doctor.hospital_name }}{% if w.doctor.city %}, {{ w.doctor.city }}{% endif %}</span>{% endif %}
+          </span>
+          {% if w.offer %}
+            <span class="refund-line">{{ icon('alert-circle', 14) }}A seat is held for you. Accept within {{ (w.offer.seconds_left // 60) }} min {{ (w.offer.seconds_left % 60) }} s or it goes to the next patient.</span>
+          {% endif %}
+        </span>
+        <span class="appointment-side">
+          {% if w.offer %}
+            <span class="chip chip-warn">Seat held</span>
+            <form method="post" action="{{ url_for('patient.waitlist_accept', offer_id=w.offer.offer_id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button type="submit" class="button primary small">{{ icon('check', 16) }}Accept the seat</button>
+            </form>
+          {% else %}
+            <span class="chip">{% if w.position %}Place {{ w.position }}{% else %}Waiting{% endif %}</span>
+          {% endif %}
+          <form method="post" action="{{ url_for('patient.waitlist_leave') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="slot_id" value="{{ w.slot_id }}">
+            <button type="submit" class="link-button danger">{{ icon('x-circle', 16) }}{{ 'Turn down' if w.offer else 'Leave' }}</button>
+          </form>
+        </span>
+      </li>
+    {% endfor %}
+    </ul>
+  {% else %}
+    <div class="empty">
+      {{ icon('users', 24) }}
+      <p><strong>You are not on any waitlist.</strong> When a slot you want is full, open the doctor's page and join its waitlist.</p>
+      <a class="button primary" href="{{ url_for('patient.search') }}">{{ icon('search', 16) }}Find a doctor</a>
+    </div>
+  {% endif %}
+</section>
+{% endblock %}
