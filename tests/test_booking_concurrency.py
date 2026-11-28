@@ -1,0 +1,62 @@
+"""Capacity race test against the real DynamoDB seat-claim helper (Moto)."""
+
+from concurrent.futures import ThreadPoolExecutor
+
+import boto3
+from moto import mock_aws
+
+from medislot_common import appointments, config
+from medislot_common.http import APIError
+
+
+@mock_aws
+def test_twenty_concurrent_booking_claims_never_exceed_capacity(monkeypatch):
+    monkeypatch.setenv("SLOTS_TABLE", "doctor-slots")
+    monkeypatch.setenv("SEATS_TABLE", "seats")
+    monkeypatch.setenv("CONFIG_BOOKING_RETRY_MAX_ATTEMPTS", "12")
+    monkeypatch.setenv("CONFIG_BOOKING_RETRY_BASE_MS", "1")
+    config.reset_caches()
+    monkeypatch.setattr(config, "resource", lambda service: boto3.resource(service, region_name="us-east-1"))
+    dynamodb = boto3.resource("dynamodb", region_name="us-east-1")
+    slots = dynamodb.create_table(
+        TableName="doctor-slots",
+        KeySchema=[{"AttributeName": "doctorId", "KeyType": "HASH"},
+                   {"AttributeName": "startTime", "KeyType": "RANGE"}],
+        AttributeDefinitions=[{"AttributeName": "doctorId", "AttributeType": "S"},
+                              {"AttributeName": "startTime", "AttributeType": "S"}],
+        BillingMode="PAY_PER_REQUEST",
+    )
+    seats = dynamodb.create_table(
+        TableName="seats",
+        KeySchema=[{"AttributeName": "slotId", "KeyType": "HASH"},
+                   {"AttributeName": "patientId", "KeyType": "RANGE"}],
+        AttributeDefinitions=[{"AttributeName": "slotId", "AttributeType": "S"},
+                              {"AttributeName": "patientId", "AttributeType": "S"}],
+        BillingMode="PAY_PER_REQUEST",
+    )
+    slots.put_item(Item={
+        "doctorId": "doctor-1", "startTime": "2099-01-01T10:00:00Z",
+        "slotId": "doctor-1#2099-01-01T10:00:00Z", "status": "OPEN",
+        "capacity": 3, "bookedCount": 0, "heldCount": 0, "version": 1,
+    })
+
+    def claim(index):
+        patient_id = f"patient-{index:02d}"
+        try:
+            appointments.claim_seat(
+                "doctor-1#2099-01-01T10:00:00Z", patient_id, f"appointment-{index:02d}"
+            )
+            return "booked"
+        except APIError as exc:
+            assert exc.status == 409
+            return "rejected"
+
+    with ThreadPoolExecutor(max_workers=20) as pool:
+        results = list(pool.map(claim, range(20)))
+
+    slot = slots.get_item(Key={"doctorId": "doctor-1", "startTime": "2099-01-01T10:00:00Z"})["Item"]
+    assert results.count("booked") == 3
+    assert results.count("rejected") == 17
+    assert slot["bookedCount"] == 3
+    assert seats.scan(Select="COUNT")["Count"] == 3
+    config.reset_caches()
