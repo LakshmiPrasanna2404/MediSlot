@@ -62,11 +62,27 @@ jobs:
       - name: ruff, yamllint, cfn-lint
         run: bash scripts/ci/lint.sh
 
+  test:
+    name: Mandatory Booking and Workflow Tests
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - name: Install test dependencies
+        run: pip install -r requirements-dev.txt
+      - name: Run mandatory concurrency, idempotency, reschedule and waitlist tests
+        run: pytest -q tests
+
   # ---------------------------------------------------------------- stacks
   deploy-network:
     name: Deploy Network Stack
     if: github.event_name != 'pull_request'
-    needs: lint
+    needs: test
     runs-on: ubuntu-latest
     steps:
       - name: Check deployment configuration
@@ -380,3 +396,35 @@ jobs:
           --param "DashboardCodeS3Bucket=$ARTIFACT_BUCKET"
           --param "DashboardCodeS3Key=$(jq -r '.dashboard' build/manifest.json)"
           --param "ApiBaseUrl=$API_URL"
+
+
+  deploy-monitoring:
+    name: Deploy Monitoring and Alerts
+    needs: deploy-api
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: pip install boto3==1.43.126 cfn-flip==1.3.0
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - run: bash scripts/ci/aws_context.sh
+      - name: API identifier (for API Gateway metrics)
+        run: |
+          API_ID=$(aws cloudformation describe-stacks --stack-name "medislot-${ENVIRONMENT}-api" \
+            --query "Stacks[0].Outputs[?OutputKey=='ApiId'].OutputValue" --output text)
+          [[ -n "$API_ID" && "$API_ID" != "None" ]] || { echo "::error::API stack has no ApiId output"; exit 1; }
+          echo "API_ID=$API_ID" >> "$GITHUB_ENV"
+      - name: Monitoring, dashboard and SNS alerts
+        env:
+          ADMIN_ALERT_EMAIL: ${{ vars.ADMIN_ALERT_EMAIL }}
+        run: >-
+          python scripts/cfn_deploy.py --stack "medislot-${ENVIRONMENT}-monitoring"
+          --template infrastructure/monitoring-stack.yaml --bucket "$ARTIFACT_BUCKET" --role-arn "$EXECUTION_ROLE"
+          --param "Environment=${ENVIRONMENT}"
+          --param "ApiId=$API_ID"
+          --param "AdminEmail=${ADMIN_ALERT_EMAIL:-}"
