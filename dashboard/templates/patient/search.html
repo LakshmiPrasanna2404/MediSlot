@@ -33,20 +33,25 @@
 <section class="results">
   {% for d in result.doctors %}
     <a class="doctor-card" href="{{ url_for('patient.doctor', doctor_id=d.doctor_id) }}">
-      {% if d.photo_url %}<img src="{{ d.photo_url }}" alt="" class="avatar small" onerror="this.style.display='none'">
-      {% else %}<span class="avatar small" aria-hidden="true">{{ d|person_name|initials }}</span>{% endif %}
+      {% if d.photo_url %}
+        <img src="{{ d.photo_url }}" alt="" class="avatar small"
+             onerror="this.style.display='none'; this.nextElementSibling.style.display='grid'">
+        <span class="avatar small" aria-hidden="true" style="display:none">{{ d|person_name|initials }}</span>
+      {% else %}
+        <span class="avatar small" aria-hidden="true">{{ d|person_name|initials }}</span>
+      {% endif %}
       <span class="doctor-main">
         <span class="doctor-name">{{ d|person_name }}</span>
         <span class="item-meta">
           {% if d.specialisation %}<span class="chip chip-accent">{{ d.specialisation }}</span>{% else %}<span>Specialisation not set</span>{% endif %}
-          {% if d.years_experience is not none %}<span>{{ icon('briefcase', 14) }}{{ d.years_experience }} yrs experience</span>{% endif %}
+          <span>{{ icon('briefcase', 14) }}{% if d.years_experience is not none %}{{ d.years_experience }} yrs experience{% else %}Experience not listed{% endif %}</span>
         </span>
         {% if d.hospital_name or d.city %}
           <span class="item-meta"><span>{{ icon('map-pin', 14) }}{{ d.hospital_name or '' }}{% if d.hospital_name and d.city %}, {% endif %}{{ d.city or '' }}</span></span>
         {% endif %}
       </span>
       <span class="doctor-side">
-        {% if d.fee_from is not none %}<span class="fee-from"><small>Fees from</small><b>{{ d.fee_from|money }}</b></span>{% endif %}
+        <span class="fee-from"><small>Fees from</small><b>{% if d.fee_from is not none %}{{ d.fee_from|money }}{% else %}Not listed{% endif %}</b></span>
         {{ icon('chevron-right', 20) }}
       </span>
     </a>

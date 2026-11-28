@@ -17,27 +17,27 @@
         <label>Last name <input name="last_name" value="{{ profile.last_name }}" required maxlength="60" autocomplete="family-name"></label>
         <label>Email <input value="{{ profile.email }}" disabled>
           <small>Your login email can't be changed here.</small></label>
-        <label>Date of birth <input type="date" name="date_of_birth" value="{{ profile.date_of_birth or '' }}" autocomplete="bday"></label>
+        <label>Date of birth <input type="date" name="date_of_birth" value="{{ profile.date_of_birth or '' }}" autocomplete="bday" required></label>
         <label>Gender
-          <select name="gender">
-            <option value="">Prefer not to say</option>
-            {% for g in ['female', 'male', 'other'] %}<option value="{{ g }}" {{ 'selected' if profile.gender == g }}>{{ g|title }}</option>{% endfor %}
+          <select name="gender" required>
+            <option value="" disabled {{ 'selected' if not profile.gender }}>Select gender</option>
+            {% for g in ['female', 'male', 'other', 'undisclosed'] %}<option value="{{ g }}" {{ 'selected' if profile.gender == g }}>{{ g|title }}</option>{% endfor %}
           </select></label>
       </div>
     </fieldset>
     <fieldset>
       <legend>Contact</legend>
       <div class="form grid-2">
-        <label>Phone <input name="phone" value="{{ profile.phone or '' }}" maxlength="20" autocomplete="tel" inputmode="tel"></label>
-        <label>City <input name="city" value="{{ profile.city or '' }}" maxlength="100" autocomplete="address-level2"></label>
-        <label class="span-2">Address <input name="address" value="{{ profile.address or '' }}" maxlength="255" autocomplete="street-address"></label>
+        <label>Phone <input name="phone" value="{{ profile.phone or '' }}" maxlength="20" autocomplete="tel" inputmode="tel" required></label>
+        <label>City <input name="city" value="{{ profile.city or '' }}" maxlength="100" autocomplete="address-level2" required></label>
+        <label class="span-2">Address <input name="address" value="{{ profile.address or '' }}" maxlength="255" autocomplete="street-address" required></label>
       </div>
     </fieldset>
     <fieldset>
       <legend>Emergency contact</legend>
       <div class="form grid-2">
-        <label>Name <input name="emergency_contact_name" value="{{ profile.emergency_contact_name or '' }}" maxlength="100"></label>
-        <label>Phone <input name="emergency_contact_phone" value="{{ profile.emergency_contact_phone or '' }}" maxlength="20" inputmode="tel"></label>
+        <label>Name <input name="emergency_contact_name" value="{{ profile.emergency_contact_name or '' }}" maxlength="100" required></label>
+        <label>Phone <input name="emergency_contact_phone" value="{{ profile.emergency_contact_phone or '' }}" maxlength="20" inputmode="tel" required></label>
       </div>
     </fieldset>
     <div class="form-foot"><button type="submit" class="button primary">Save profile</button></div>

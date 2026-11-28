@@ -92,6 +92,18 @@ def book():
     if not slot or slot.get("free_seats", 0) <= 0:
         flash("That time is no longer available. Please choose another one.", "warning")
         return redirect(url_for("patient.doctor", doctor_id=doctor_id))
+    patient_profile = api_client.call("GET", "/patients/me")["profile"]
+    required_patient_fields = {
+        "first_name": "first name", "last_name": "last name", "date_of_birth": "date of birth",
+        "gender": "gender", "phone": "phone number", "address": "address", "city": "city",
+        "emergency_contact_name": "emergency contact name",
+        "emergency_contact_phone": "emergency contact phone",
+    }
+    missing = [label for field, label in required_patient_fields.items()
+               if not str(patient_profile.get(field) or "").strip()]
+    if missing:
+        flash("Complete your patient profile before booking. Missing: " + ", ".join(missing), "warning")
+        return redirect(url_for("patient.profile", next=url_for("patient.book", slot_id=slot_id)))
     profile = api_client.call("GET", f"/doctors/{doctor_id}")["doctor"]
     # One key per confirmation page: pressing the button twice books once.
     return render_template("patient/book.html", slot=slot, doctor=profile, idempotency_key=str(uuid.uuid4()))
@@ -259,6 +271,14 @@ def waitlist_leave():
 @role_required("patient")
 def waitlist_accept(offer_id):
     try:
+        patient_profile = api_client.call("GET", "/patients/me")["profile"]
+        required = ("first_name", "last_name", "date_of_birth", "gender", "phone", "address", "city",
+                    "emergency_contact_name", "emergency_contact_phone")
+        missing = [field.replace("_", " ") for field in required
+                   if not str(patient_profile.get(field) or "").strip()]
+        if missing:
+            flash("Complete your patient profile before accepting a seat. Missing: " + ", ".join(missing), "warning")
+            return redirect(url_for("patient.profile"))
         result = api_client.call("POST", f"/waitlist-offers/{offer_id}/accept")
     except ApiError as exc:
         weblog.warning("offer accept failed", offerId=offer_id, apiStatus=exc.status, apiError=exc.message)
@@ -290,6 +310,9 @@ def profile():
         try:
             api_client.call("PUT", "/patients/me", form_body(PROFILE_FIELDS))
             flash("Profile saved", "success")
+            next_url = request.args.get("next", "")
+            if next_url.startswith("/") and not next_url.startswith("//"):
+                return redirect(next_url)
             return redirect(url_for("patient.profile"))
         except ApiError as exc:
             flash(exc.message, "error")
