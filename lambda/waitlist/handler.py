@@ -207,6 +207,7 @@ def accept(event):
     now = datetime.now(UTC)
     with db.connection().cursor() as cur:
         patient = profiles.require_patient(cur, caller.user_id)
+    profiles.require_complete_patient_profile(patient)
     offer = waitlist.get_offer(offer_id)
     if not offer or offer["patientId"] != patient["patient_id"]:
         raise APIError(404, "Offer not found")  # another patient's offer looks the same as a missing one

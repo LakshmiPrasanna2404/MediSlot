@@ -171,6 +171,37 @@ def require_complete_profile(row):
         )
 
 
+PATIENT_REQUIRED_FIELDS = {
+    "date_of_birth": "date of birth",
+    "gender": "gender",
+    "phone": "phone number",
+    "address": "address",
+    "city": "city",
+    "emergency_contact_name": "emergency contact name",
+    "emergency_contact_phone": "emergency contact phone",
+}
+
+
+def missing_patient_profile_fields(row):
+    """Return patient details required before an appointment can be booked."""
+    values = {
+        "first_name": row.get("first_name"),
+        "last_name": row.get("last_name"),
+        **{field: row.get(field) for field in PATIENT_REQUIRED_FIELDS},
+    }
+    labels = {"first_name": "first name", "last_name": "last name", **PATIENT_REQUIRED_FIELDS}
+    return [labels[field] for field, value in values.items()
+            if value is None or (isinstance(value, str) and not value.strip())]
+
+
+def require_complete_patient_profile(row):
+    """Reject appointment creation until all patient contact details are present."""
+    missing = missing_patient_profile_fields(row)
+    if missing:
+        raise APIError(409, "Complete your patient profile before booking. Missing: " + ", ".join(missing),
+                       {"missing_profile_fields": missing})
+
+
 def patient_values(body):
     """Validate patient profile fields (names match the patients table)."""
     from .validation import iso_date  # local import keeps module load light

@@ -130,6 +130,7 @@ def book(event):
     idempotency_key = header(event, "Idempotency-Key")
     with db.connection().cursor() as cur:
         patient = profiles.require_patient(cur, caller.user_id)
+    profiles.require_complete_patient_profile(patient)
 
     claim, replay = idempotency.begin(patient["patient_id"], idempotency_key, {"slot_id": slot_id})
     if replay:
