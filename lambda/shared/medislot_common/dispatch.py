@@ -61,8 +61,8 @@ def send(dispatch_key, entity_id, event_type, recipient, recipient_user_id, subj
     except Exception:
         # Not sent: free the key so the retry can send it.
         table.delete_item(Key={"dispatchKey": dispatch_key})
-        logs.metric("NotificationFailures", EventType=event_type)
+        logs.metric("NotificationFailures")
         raise
-    logs.metric("NotificationsDispatched", EventType=event_type, Recipient=recipient)
+    logs.metric("NotificationsDispatched")
     logs.info("notification sent", dispatchKey=dispatch_key, eventType=event_type, recipient=recipient)
     return True

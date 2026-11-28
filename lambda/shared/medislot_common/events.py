@@ -58,7 +58,7 @@ def publish(*events):
     bus = os.environ.get("EVENT_BUS_NAME")
     if not bus:
         for item in envelopes:
-            logs.metric("EventPublishFailures", EventType=item["eventType"])
+            logs.metric("EventPublishFailures")
             logs.error("event not published: EVENT_BUS_NAME is not set", eventType=item["eventType"], event=item)
         return []
     entries = [
@@ -80,7 +80,7 @@ def publish(*events):
             outcomes = [{"ErrorCode": type(exc).__name__, "ErrorMessage": str(exc)}] * len(batch)
         for item, outcome in zip(batch_envelopes, outcomes, strict=False):
             if outcome.get("ErrorCode"):
-                logs.metric("EventPublishFailures", EventType=item["eventType"])
+                logs.metric("EventPublishFailures")
                 logs.error("event not published", eventType=item["eventType"], eventId=item["eventId"],
                            error=outcome.get("ErrorMessage"), event=item)
             else:

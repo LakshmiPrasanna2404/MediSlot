@@ -1438,6 +1438,14 @@ Resources:
                   - sns:Get*
                   - sns:List*
                 Resource: !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:medislot-${Environment}-*
+              - Sid: Dashboards
+                Effect: Allow
+                Action:
+                  - cloudwatch:PutDashboard
+                  - cloudwatch:DeleteDashboards
+                  - cloudwatch:GetDashboard
+                  - cloudwatch:ListDashboards
+                Resource: '*'
               - Sid: Alarms
                 Effect: Allow
                 Action:
