@@ -24,7 +24,7 @@ ignore = [
 known-first-party = ["medislot_common", "migrator", "medislot_web"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests/unit"]
+testpaths = ["tests"]
 addopts = "-ra"
 markers = [
     "integration: runs against deployed AWS infrastructure (tests/integration)",
