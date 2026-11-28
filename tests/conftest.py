@@ -1,3 +1,4 @@
+
 """Shared test setup for the MediSlot Lambda packages."""
 
 import os
@@ -5,16 +6,16 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SHARED = ROOT / "lambda" / "shared"
-if str(SHARED) not in sys.path:
-    sys.path.insert(0, str(SHARED))
+LAMBDA_ROOT = ROOT / "lambda"
+SHARED = LAMBDA_ROOT / "shared"
 
-# Lambdas are deployed as separate packages; tests add their source roots explicitly.
-for package in ("booking", "reschedule_starter", "waitlist_processor"):
-    package_path = ROOT / "lambda" / package
-    if str(package_path) not in sys.path:
-        sys.path.insert(0, str(package_path))
+# Add the Lambda root so individual Lambda folders can be imported as packages.
+for path in (LAMBDA_ROOT, SHARED):
+    path_string = str(path)
+    if path_string not in sys.path:
+        sys.path.insert(0, path_string)
 
+# Use local test credentials and the project's AWS region.
 os.environ.setdefault("AWS_DEFAULT_REGION", "us-east-1")
 os.environ.setdefault("AWS_ACCESS_KEY_ID", "testing")
 os.environ.setdefault("AWS_SECRET_ACCESS_KEY", "testing")
