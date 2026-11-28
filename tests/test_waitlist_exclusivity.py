@@ -2,10 +2,9 @@
 """One freed seat creates one live offer, not one offer per waiting patient."""
 
 import boto3
+from medislot_common import config
 from moto import mock_aws
 from waitlist_processor import handler
-
-from medislot_common import config
 
 
 @mock_aws
@@ -104,35 +103,20 @@ def test_one_freed_seat_produces_only_one_live_waitlist_offer(monkeypatch):
         }
     )
 
-    waitlist.put_item(
-        Item={
-            "slotId": slot_id,
-            "patientId": "patient-1",
-            "queueOrder": 1,
-            "status": "WAITING",
-            "startTime": "2099-01-01T10:00:00Z",
-        }
-    )
-
-    waitlist.put_item(
-        Item={
-            "slotId": slot_id,
-            "patientId": "patient-2",
-            "queueOrder": 2,
-            "status": "WAITING",
-            "startTime": "2099-01-01T10:00:00Z",
-        }
-    )
-
-    waitlist.put_item(
-        Item={
-            "slotId": slot_id,
-            "patientId": "patient-3",
-            "queueOrder": 3,
-            "status": "WAITING",
-            "startTime": "2099-01-01T10:00:00Z",
-        }
-    )
+    for patient_id, queue_order in (
+        ("patient-1", 1),
+        ("patient-2", 2),
+        ("patient-3", 3),
+    ):
+        waitlist.put_item(
+            Item={
+                "slotId": slot_id,
+                "patientId": patient_id,
+                "queueOrder": queue_order,
+                "status": "WAITING",
+                "startTime": "2099-01-01T10:00:00Z",
+            }
+        )
 
     monkeypatch.setattr(
         handler.schedules,
