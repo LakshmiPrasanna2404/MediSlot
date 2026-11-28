@@ -105,6 +105,7 @@ def test_one_freed_seat_produces_only_one_live_waitlist_offer(monkeypatch):
             "bookedCount": 0,
             "heldCount": 0,
             "version": 1,
+            "timezone": "UTC",
         }
     )
 
