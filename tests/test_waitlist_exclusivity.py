@@ -2,9 +2,9 @@
 
 import boto3
 from moto import mock_aws
+from waitlist_processor import handler
 
 from medislot_common import config
-from waitlist_processor import handler
 
 
 @mock_aws
@@ -25,7 +25,10 @@ def test_one_freed_seat_produces_only_one_live_waitlist_offer(monkeypatch):
 
     config.reset_caches()
 
-    dynamodb = boto3.resource("dynamodb", region_name="us-east-1")
+    dynamodb = boto3.resource(
+        "dynamodb",
+        region_name="us-east-1",
+    )
 
     slots = dynamodb.create_table(
         TableName="doctor-slots",
@@ -71,7 +74,9 @@ def test_one_freed_seat_produces_only_one_live_waitlist_offer(monkeypatch):
                     {"AttributeName": "slotId", "KeyType": "HASH"},
                     {"AttributeName": "queueOrder", "KeyType": "RANGE"},
                 ],
-                "Projection": {"ProjectionType": "ALL"},
+                "Projection": {
+                    "ProjectionType": "ALL",
+                },
             }
         ],
         BillingMode="PAY_PER_REQUEST",
@@ -123,16 +128,19 @@ def test_one_freed_seat_produces_only_one_live_waitlist_offer(monkeypatch):
         "for_offer",
         lambda *_args, **_kwargs: None,
     )
+
     monkeypatch.setattr(
         handler.events,
         "publish",
         lambda *_args, **_kwargs: None,
     )
+
     monkeypatch.setattr(
         handler.logs,
         "metric",
         lambda *_args, **_kwargs: None,
     )
+
     monkeypatch.setattr(
         handler.logs,
         "info",
@@ -149,18 +157,29 @@ def test_one_freed_seat_produces_only_one_live_waitlist_offer(monkeypatch):
     )["Item"]
 
     first = waitlist.get_item(
-        Key={"slotId": slot_id, "patientId": "patient-1"}
+        Key={
+            "slotId": slot_id,
+            "patientId": "patient-1",
+        }
     )["Item"]
 
     second = waitlist.get_item(
-        Key={"slotId": slot_id, "patientId": "patient-2"}
+        Key={
+            "slotId": slot_id,
+            "patientId": "patient-2",
+        }
     )["Item"]
 
     third = waitlist.get_item(
-        Key={"slotId": slot_id, "patientId": "patient-3"}
+        Key={
+            "slotId": slot_id,
+            "patientId": "patient-3",
+        }
     )["Item"]
 
-    live = offers.scan(Select="COUNT")["Count"]
+    live = offers.scan(
+        Select="COUNT",
+    )["Count"]
 
     assert len(issued) == 1
     assert live == 1
