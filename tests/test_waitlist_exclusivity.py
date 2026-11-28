@@ -1,11 +1,10 @@
-
 """One freed seat creates one live offer, not one offer per waiting patient."""
 
 import boto3
-from medislot_common import config
 from moto import mock_aws
 from waitlist_processor import handler
 
+from medislot_common import config
 
 @mock_aws
 def test_one_freed_seat_produces_only_one_live_waitlist_offer(monkeypatch):
