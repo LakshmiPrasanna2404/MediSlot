@@ -16,8 +16,12 @@ def test_twenty_concurrent_booking_claims_never_exceed_capacity(monkeypatch):
     monkeypatch.setenv("CONFIG_BOOKING_RETRY_MAX_ATTEMPTS", "12")
     monkeypatch.setenv("CONFIG_BOOKING_RETRY_BASE_MS", "1")
     config.reset_caches()
-    monkeypatch.setattr(config, "resource", lambda service: boto3.resource(service, region_name="us-east-1"))
+    # Share one Moto-backed resource across worker threads. Creating a fresh
+    # boto3 resource for every claim can give Moto separate client instances
+    # during this concurrency test and make its in-memory transaction behavior
+    # unreliable. Production still uses DynamoDB TransactWriteItems.
     dynamodb = boto3.resource("dynamodb", region_name="us-east-1")
+    monkeypatch.setattr(config, "resource", lambda service: dynamodb)
     slots = dynamodb.create_table(
         TableName="doctor-slots",
         KeySchema=[{"AttributeName": "doctorId", "KeyType": "HASH"},
