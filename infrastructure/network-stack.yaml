@@ -167,6 +167,22 @@ Parameters:
       - 'true'
       - 'false'
 
+  EnableSESEndpoint:
+    Type: String
+    Description: SES API interface endpoint required for private Lambda email delivery (the VPC has no NAT gateway).
+    Default: 'true'
+    AllowedValues:
+      - 'true'
+      - 'false'
+
+  EnableSESEndpoint:
+    Type: String
+    Description: SES API interface endpoint required for email delivery from private Lambdas (no NAT gateway).
+    Default: 'true'
+    AllowedValues:
+      - 'true'
+      - 'false'
+
 Conditions:
   SingleAZEndpoints: !Equals
     - !Ref SingleAZInterfaceEndpoints
@@ -212,6 +228,10 @@ Conditions:
     - !Ref EnableSchedulerEndpoint
     - 'true'
 
+  CreateSESEndpoint: !Equals
+    - !Ref EnableSESEndpoint
+    - 'true'
+
   CreateAnyInterfaceEndpoint: !Or
     - !Condition CreateSSMEndpoint
     - !Condition CreateCloudWatchLogsEndpoint
@@ -223,6 +243,7 @@ Conditions:
     - !Condition CreateXRayEndpoint
     - !Condition CreateMonitoringEndpoint
     - !Condition CreateSchedulerEndpoint
+    - !Condition CreateSESEndpoint
 
 Resources:
 
@@ -702,6 +723,28 @@ Resources:
       Tags:
         - Key: Name
           Value: !Sub medislot-${Environment}-secretsmanager-endpoint
+        - Key: Project
+          Value: medislot
+        - Key: Environment
+          Value: !Ref Environment
+
+  SESInterfaceEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Condition: CreateSESEndpoint
+    Properties:
+      VpcId: !Ref MediSlotVPC
+      VpcEndpointType: Interface
+      ServiceName: !Sub com.amazonaws.${AWS::Region}.email
+      PrivateDnsEnabled: true
+      SubnetIds: !If
+        - SingleAZEndpoints
+        - [!Ref PrivateLambdaSubnetAZ1]
+        - [!Ref PrivateLambdaSubnetAZ1, !Ref PrivateLambdaSubnetAZ2]
+      SecurityGroupIds:
+        - !Ref VPCEndpointSecurityGroup
+      Tags:
+        - Key: Name
+          Value: !Sub medislot-${Environment}-ses-endpoint
         - Key: Project
           Value: medislot
         - Key: Environment

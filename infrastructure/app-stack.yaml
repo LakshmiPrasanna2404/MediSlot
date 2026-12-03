@@ -69,6 +69,12 @@ Parameters:
     Type: String
     Description: S3 key of the notification package (content-addressed, built by scripts/build_lambdas.py)
 
+  SesFromEmail:
+    Type: String
+    MinLength: 5
+    AllowedPattern: '^[^\s@]+@[^\s@]+\.[^\s@]+$'
+    Description: Verified Amazon SES sender email address in us-east-1
+
   LogRetentionDays:
     Type: Number
     Default: 30
@@ -1378,7 +1384,7 @@ Resources:
     DependsOn: NotificationLogGroup
     Properties:
       FunctionName: !Sub medislot-${Environment}-notification
-      Description: 'Notification: emails patients and doctors through SNS, once per event (dispatch log)'
+      Description: 'Notification: idempotent SNS and SES email delivery to registered users'
       Runtime: python3.12
       Handler: handler.lambda_handler
       Role: !ImportValue
@@ -1408,6 +1414,7 @@ Resources:
             Fn::Sub: medislot-${Environment}-patient-notifications-topic-arn
           DOCTOR_TOPIC_ARN: !ImportValue
             Fn::Sub: medislot-${Environment}-doctor-notifications-topic-arn
+          SES_FROM_EMAIL: !Ref SesFromEmail
           DB_HOST: !ImportValue
             Fn::Sub: medislot-${Environment}-db-endpoint
           DB_PORT: !ImportValue
