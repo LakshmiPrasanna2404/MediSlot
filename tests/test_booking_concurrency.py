@@ -1,6 +1,7 @@
 """Capacity race test against the real DynamoDB seat-claim helper (Moto)."""
 
 from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
 
 import boto3
 from moto import mock_aws
@@ -22,6 +23,20 @@ def test_twenty_concurrent_booking_claims_never_exceed_capacity(monkeypatch):
     # unreliable. Production still uses DynamoDB TransactWriteItems.
     dynamodb = boto3.resource("dynamodb", region_name="us-east-1")
     monkeypatch.setattr(config, "resource", lambda service: dynamodb)
+    # Moto does not consistently serialize concurrent TransactWriteItems calls
+    # against the same item. DynamoDB does provide serializable transactions.
+    # Serialize only the Moto transaction boundary so this test exercises the
+    # production helper's conditional capacity checks without emulator races.
+    transaction_lock = Lock()
+    transaction_client = dynamodb.meta.client
+    original_transact_write_items = transaction_client.transact_write_items
+
+    def serialized_transact_write_items(**kwargs):
+        with transaction_lock:
+            return original_transact_write_items(**kwargs)
+
+    transaction_client.transact_write_items = serialized_transact_write_items
+
     slots = dynamodb.create_table(
         TableName="doctor-slots",
         KeySchema=[{"AttributeName": "doctorId", "KeyType": "HASH"},

@@ -65,6 +65,8 @@ def test_dispatch_sends_sns_and_ses_once_each(monkeypatch):
     assert dispatch.send(*args) is False
     assert len(sns.calls) == 1
     assert len(ses.calls) == 1
+    assert ses.calls[0]["Destination"]["ToAddresses"] == ["patient@example.com"]
+    assert ses.calls[0]["Source"] == "verified@example.com"
     assert "appointment-1#booked#patient#email" in table.items
 
 
