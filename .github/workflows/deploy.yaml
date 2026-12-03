@@ -45,6 +45,7 @@ concurrency:
 env:
   AWS_REGION: ${{ vars.AWS_REGION }}
   ENVIRONMENT: ${{ inputs.environment || 'dev' }}
+  SES_FROM_EMAIL: ${{ vars.SES_FROM_EMAIL }}
 
 jobs:
   # ---------------------------------------------------------------- checks
@@ -239,6 +240,7 @@ jobs:
           --param "OfferExpiryCodeS3Key=$(jq -r '.functions["offer-expiry"]' build/manifest.json)"
           --param "ReminderCodeS3Key=$(jq -r '.functions.reminder' build/manifest.json)"
           --param "NoShowCodeS3Key=$(jq -r '.functions["no-show"]' build/manifest.json)"
+          --param "SesFromEmail=$SES_FROM_EMAIL"
 
   deploy-events:
     name: Deploy Event Bus
@@ -304,6 +306,7 @@ jobs:
           --param "WaitlistCodeS3Key=$(jq -r '.functions.waitlist' build/manifest.json)"
           --param "WaitlistProcessorCodeS3Key=$(jq -r '.functions["waitlist-processor"]' build/manifest.json)"
           --param "NotificationCodeS3Key=$(jq -r '.functions.notification' build/manifest.json)"
+          --param "SesFromEmail=$SES_FROM_EMAIL"
 
   migrate-db:
     name: Database Migrations
