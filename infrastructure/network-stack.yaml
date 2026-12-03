@@ -128,6 +128,16 @@ Parameters:
       - 'true'
       - 'false'
 
+  EnableSQSEndpoint:
+    Type: String
+    Description: >-
+      SQS interface endpoint. Not used by the current design: EventBridge rules
+      invoke Lambda directly, with no queue in between. Leave false.
+    Default: 'false'
+    AllowedValues:
+      - 'true'
+      - 'false'
+
   EnableXRayEndpoint:
     Type: String
     Description: X-Ray interface endpoint so VPC-connected Lambdas can send trace segments.
@@ -194,6 +204,10 @@ Conditions:
     - !Ref EnableStepFunctionsEndpoint
     - 'true'
 
+  CreateSQSEndpoint: !Equals
+    - !Ref EnableSQSEndpoint
+    - 'true'
+
   CreateXRayEndpoint: !Equals
     - !Ref EnableXRayEndpoint
     - 'true'
@@ -217,6 +231,7 @@ Conditions:
     - !Condition CreateSNSEndpoint
     - !Condition CreateEventBridgeEndpoint
     - !Condition CreateStepFunctionsEndpoint
+    - !Condition CreateSQSEndpoint
     - !Condition CreateXRayEndpoint
     - !Condition CreateMonitoringEndpoint
     - !Condition CreateSchedulerEndpoint
@@ -791,6 +806,28 @@ Resources:
       Tags:
         - Key: Name
           Value: !Sub medislot-${Environment}-states-endpoint
+        - Key: Project
+          Value: medislot
+        - Key: Environment
+          Value: !Ref Environment
+
+  SQSInterfaceEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Condition: CreateSQSEndpoint
+    Properties:
+      VpcId: !Ref MediSlotVPC
+      VpcEndpointType: Interface
+      ServiceName: !Sub com.amazonaws.${AWS::Region}.sqs
+      PrivateDnsEnabled: true
+      SubnetIds: !If
+        - SingleAZEndpoints
+        - [!Ref PrivateLambdaSubnetAZ1]
+        - [!Ref PrivateLambdaSubnetAZ1, !Ref PrivateLambdaSubnetAZ2]
+      SecurityGroupIds:
+        - !Ref VPCEndpointSecurityGroup
+      Tags:
+        - Key: Name
+          Value: !Sub medislot-${Environment}-sqs-endpoint
         - Key: Project
           Value: medislot
         - Key: Environment
