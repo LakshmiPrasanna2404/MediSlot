@@ -88,15 +88,15 @@ def cancel_slot(event):
         raise APIError(404, "Slot not found")
     if slots.parse_iso_utc(item["startTime"]) <= datetime.now(UTC):
         raise APIError(409, "This slot has already started and can no longer be cancelled")
-    if item.get("status") == "OPEN":
+    if item.get("status") in ("OPEN", "BLOCKED_BY_BLACKOUT"):
         try:
             item = table.update_item(
                 Key=key,
                 UpdateExpression="SET #status = :cancelled, version = version + :one, cancelledAt = :now"
                                  + (", cancelReason = :reason" if reason else ""),
-                ConditionExpression="#status = :open",
+                ConditionExpression="#status = :current_status",
                 ExpressionAttributeNames={"#status": "status"},
-                ExpressionAttributeValues={":cancelled": "CANCELLED", ":open": "OPEN", ":one": 1,
+                ExpressionAttributeValues={":cancelled": "CANCELLED", ":current_status": item["status"], ":one": 1,
                                            ":now": slots.iso_utc(datetime.now(UTC)),
                                            **({":reason": reason} if reason else {})},
                 ReturnValues="ALL_NEW",

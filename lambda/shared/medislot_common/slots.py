@@ -350,12 +350,45 @@ def sync_doctor(table, doctor_id, tz_name, patterns, blackouts, now_utc, days):
                 if item["startTime"] > start_iso]
 
     orphans, changed, existing_starts = [], [], set()
+    blocked_for_blackout = 0
+    reopened_after_blackout = 0
+    zone = ZoneInfo(tz_name)
     for item in existing:
         existing_starts.add(item["startTime"])
         spec = desired_by_start.get(item["startTime"])
+        local_day = parse_iso_utc(item["startTime"]).astimezone(zone).date()
         if spec is None:
             if item.get("status") == "OPEN":
-                orphans.append(item["slotId"])  # no pattern wants this time any more
+                if local_day in blackouts and (int(item.get("bookedCount", 0)) > 0 or int(item.get("heldCount", 0)) > 0):
+                    try:
+                        table.update_item(
+                            Key=slot_key(item["slotId"]),
+                            UpdateExpression="SET #status = :blocked, version = version + :one",
+                            ConditionExpression="#status = :open",
+                            ExpressionAttributeNames={"#status": "status"},
+                            ExpressionAttributeValues={":blocked": "BLOCKED_BY_BLACKOUT", ":open": "OPEN", ":one": 1},
+                        )
+                        blocked_for_blackout += 1
+                    except ClientError as exc:
+                        if not _is_condition_failure(exc):
+                            raise
+                else:
+                    orphans.append(item["slotId"])  # no pattern wants this time any more
+        elif item.get("status") == "BLOCKED_BY_BLACKOUT":
+            try:
+                table.update_item(
+                    Key=slot_key(item["slotId"]),
+                    UpdateExpression="SET #status = :open, version = version + :one",
+                    ConditionExpression="#status = :blocked",
+                    ExpressionAttributeNames={"#status": "status"},
+                    ExpressionAttributeValues={":open": "OPEN", ":blocked": "BLOCKED_BY_BLACKOUT", ":one": 1},
+                )
+                reopened_after_blackout += 1
+            except ClientError as exc:
+                if not _is_condition_failure(exc):
+                    raise
+            if not _same_slot(item, spec):
+                changed.append(spec)
         elif not _same_slot(item, spec):
             changed.append(spec)  # same time, but another type, length, seat count or zone
 
@@ -371,6 +404,8 @@ def sync_doctor(table, doctor_id, tz_name, patterns, blackouts, now_utc, days):
         "alreadyExisted": len(existing_starts & set(desired_by_start)) - len(changed) + already,
         "removed": removed,
         "keptBecauseBooked": kept_orphans + kept_changed,
+        "blockedByBlackout": blocked_for_blackout,
+        "reopenedAfterBlackout": reopened_after_blackout,
     }
 
 
