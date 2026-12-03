@@ -33,7 +33,7 @@ After the workflow completes successfully, use real test patient and doctor acco
 5. **Blackout / Keep:** create a blackout on a date with confirmed appointments and choose Keep. Confirm each affected patient receives a message that the appointment remains confirmed and the doctor receives the blackout summary.
 6. **Blackout / Cancel:** create a blackout on a date with confirmed appointments and choose Cancel. Confirm patients receive cancellation/refund emails and the doctor receives the blackout summary.
 
-Check `/aws/lambda/medislot-dev-notification` and `/aws/lambda/medislot-dev-reminder` in CloudWatch. Successful sends log `SES email sent`; failures log `SES email delivery failed` with the AWS error. A successful SES API response means SES accepted the message, not that it reached the inbox; also check inbox, spam, bounces and complaints.
+Check `/aws/lambda/medislot-dev-notification` and `/aws/lambda/medislot-dev-reminder` in CloudWatch. Successful channel sends log `notification channel sent` with `channel=email`; failures log `NotificationFailures` and the AWS exception. A successful SES API response means SES accepted the message, not that it reached the inbox; also check inbox, spam, bounces and complaints.
 
 ## Important limits
 

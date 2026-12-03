@@ -931,7 +931,7 @@ Resources:
     Type: AWS::IAM::Role
     Properties:
       RoleName: !Sub medislot-${Environment}-notification-role
-      Description: 'Notification Lambda: exactly-once SNS dispatch'
+      Description: 'Notification Lambda: idempotent SNS and SES email dispatch'
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:

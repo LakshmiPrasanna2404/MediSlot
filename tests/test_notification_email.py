@@ -1,8 +1,7 @@
 """Notification dispatch and blackout event construction."""
 
-from notification import handler as notification_handler
-
 from medislot_common import config, db, dispatch
+from notification import handler as notification_handler
 
 
 class _Table:

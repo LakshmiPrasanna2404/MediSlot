@@ -19,10 +19,9 @@ Parameters:
     Type: String
     Default: ''
     Description: >-
-      Optional e-mail address subscribed to both notification topics, to see the
-      messages arrive. Leave empty to publish to the topics only (messages are
-      verified on the topic; real delivery is out of scope). The address must
-      confirm the subscription e-mail from SNS.
+      Optional monitoring e-mail address subscribed to both notification topics.
+      Direct transactional e-mail delivery to each registered user is handled by
+      the Notification Lambda through Amazon SES.
 
 Conditions:
   HasNotificationEmail: !Not [!Equals [!Ref NotificationEmail, '']]

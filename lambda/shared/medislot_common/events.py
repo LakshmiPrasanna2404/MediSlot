@@ -30,6 +30,7 @@ COMPLETED = "AppointmentCompleted"
 NO_SHOW = "AppointmentNoShow"
 SEAT_FREED = "SlotSeatFreed"
 SLOT_CANCELLED = "SlotCancelled"
+BLACKOUT_CREATED = "DoctorBlackoutCreated"
 OFFER_ISSUED = "WaitlistOfferIssued"
 OFFER_EXPIRED = "WaitlistOfferExpired"
 
