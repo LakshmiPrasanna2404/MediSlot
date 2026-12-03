@@ -224,20 +224,21 @@ Conditions:
     - !Ref EnableSESEndpoint
     - 'true'
 
+  CreateAnyInterfaceEndpointBase: !Or
+    - !Condition CreateSSMEndpoint
+    - !Condition CreateCloudWatchLogsEndpoint
+    - !Condition CreateSecretsManagerEndpoint
+    - !Condition CreateSNSEndpoint
+    - !Condition CreateEventBridgeEndpoint
+    - !Condition CreateStepFunctionsEndpoint
+    - !Condition CreateSQSEndpoint
+    - !Condition CreateXRayEndpoint
+    - !Condition CreateMonitoringEndpoint
+    - !Condition CreateSchedulerEndpoint
+
   CreateAnyInterfaceEndpoint: !Or
-    - !Or
-      - !Condition CreateSSMEndpoint
-      - !Condition CreateCloudWatchLogsEndpoint
-      - !Condition CreateSecretsManagerEndpoint
-      - !Condition CreateSNSEndpoint
-      - !Condition CreateEventBridgeEndpoint
-      - !Condition CreateStepFunctionsEndpoint
-    - !Or
-      - !Condition CreateSQSEndpoint
-      - !Condition CreateXRayEndpoint
-      - !Condition CreateMonitoringEndpoint
-      - !Condition CreateSchedulerEndpoint
-      - !Condition CreateSESEndpoint
+    - !Condition CreateAnyInterfaceEndpointBase
+    - !Condition CreateSESEndpoint
 
 Resources:
 
