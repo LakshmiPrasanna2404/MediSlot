@@ -175,14 +175,6 @@ Parameters:
       - 'true'
       - 'false'
 
-  EnableSESEndpoint:
-    Type: String
-    Description: SES API interface endpoint required for email delivery from private Lambdas (no NAT gateway).
-    Default: 'true'
-    AllowedValues:
-      - 'true'
-      - 'false'
-
 Conditions:
   SingleAZEndpoints: !Equals
     - !Ref SingleAZInterfaceEndpoints
