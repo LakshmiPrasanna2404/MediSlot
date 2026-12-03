@@ -1,6 +1,6 @@
-"""Notification Lambda (architecture box 8: events and notifications).
+"""Notification Lambda (EventBridge -> SQS -> Lambda -> SNS + SES).
 
-The EventBridge rule sends every MediSlot domain event here. Supported events
+The SQS event source mapping delivers every MediSlot domain event here. Supported events
 produce patient/doctor notifications; each recipient is delivered to the existing
 SNS topic and to the registered email address through SES. The dispatch helper
 uses independent idempotency keys for SNS and email so partial failures retry
@@ -12,6 +12,7 @@ here. The 24 h and 2 h reminders are handled by the Reminder job, which uses
 the same SNS + SES dispatcher.
 """
 
+import json
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
@@ -154,7 +155,7 @@ BUILDERS = {
 }
 
 
-def lambda_handler(event, context):
+def _handle_event(event, context):
     detail = (event or {}).get("detail") or {}
     event_type = detail.get("eventType") or (event or {}).get("detail-type")
     logs.set_correlation_id(detail.get("correlationId") or getattr(context, "aws_request_id", None),
@@ -163,11 +164,27 @@ def lambda_handler(event, context):
     builder = BUILDERS.get(event_type)
     if builder is None:
         logs.info("event has no notification", eventType=event_type)
-        return {"sent": 0}
+        return 0
     messages, entity, label = builder(detail.get("data") or {})
     sent = 0
     for recipient, user_id, dispatch_key, subject, text in messages:
         if dispatch.send(dispatch_key, entity, event_type, recipient, user_id, subject, text):
             sent += 1
-    logs.info("notifications handled", eventType=event_type, entity=entity, what=label, recipients=len(messages), sent=sent)
-    return {"sent": sent}
+    logs.info("notifications handled", eventType=event_type, entity=entity, what=label,
+              recipients=len(messages), sent=sent)
+    return sent
+
+
+def lambda_handler(event, context):
+    """Consume EventBridge envelopes delivered through the SQS event source mapping."""
+    records = (event or {}).get("Records")
+    if records is None:
+        # Retain direct invocation compatibility for local tests and controlled diagnostics.
+        return {"sent": _handle_event(event, context)}
+    total_sent = 0
+    for record in records:
+        body = record.get("body")
+        if not body:
+            raise ValueError("SQS notification record has no body")
+        total_sent += _handle_event(json.loads(body), context)
+    return {"sent": total_sent, "records": len(records)}

@@ -3,8 +3,9 @@
 import json
 
 from availability import handler as availability_handler
-from medislot_common import config, db, dispatch, events
 from notification import handler as notification_handler
+
+from medislot_common import config, db, dispatch, events
 
 
 class _Table:
