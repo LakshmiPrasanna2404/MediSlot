@@ -425,3 +425,24 @@ details.confirm.align-end .confirm-panel { position: absolute; right: 0; top: 10
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+
+/* Confirmation overlay shown before a blackout affects booked appointments. */
+.blackout-confirmation {
+  position: fixed;
+  z-index: 1000;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  width: min(92vw, 42rem);
+  max-height: 85vh;
+  overflow-y: auto;
+  box-shadow: 0 1.5rem 5rem rgb(15 23 42 / 28%);
+  border: 1px solid var(--border);
+}
+body:has(.blackout-confirmation)::before {
+  content: "";
+  position: fixed;
+  z-index: 999;
+  inset: 0;
+  background: rgb(15 23 42 / 48%);
+}

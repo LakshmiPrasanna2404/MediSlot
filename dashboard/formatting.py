@@ -140,6 +140,7 @@ STATUS_LABELS = {
     "NO_SHOW": "No-show",
     "CANCELLED_BY_PATIENT": "Cancelled by patient",
     "CANCELLED_BY_DOCTOR": "Cancelled by doctor",
+    "BLOCKED_BY_BLACKOUT": "Blocked by blackout",
 }
 REFUND_REASONS = {"PATIENT_CANCEL": "You cancelled", "DOCTOR_CANCEL": "Doctor cancelled", "NO_SHOW": "Missed"}
 

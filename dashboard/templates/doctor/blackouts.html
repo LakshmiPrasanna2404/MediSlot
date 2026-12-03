@@ -4,7 +4,7 @@
 <div class="page-head">
   <div>
     <h1>Blackout dates</h1>
-    <p>Leave, conferences, holidays: no slots are offered on these dates. Slots that already have bookings are kept and listed so you can cancel them.</p>
+    <p>Leave, conferences, holidays: block new bookings on dates when you are unavailable. If a date already has booked appointments, you can keep or cancel them.</p>
   </div>
 </div>
 
@@ -17,6 +17,37 @@
     <button type="submit" class="button primary">{{ icon('plus', 16) }}Add blackout</button>
   </form>
 </section>
+
+
+{% if pending %}
+<section class="card blackout-confirmation" role="alertdialog" aria-labelledby="blackout-confirm-title" aria-describedby="blackout-confirm-description">
+  <h2 id="blackout-confirm-title">Booked appointments found</h2>
+  <p id="blackout-confirm-description">{{ pending.appointment_count }} booked appointment(s) across {{ pending.slots|length }} slot(s) on {{ pending.date|long_date }}. What would you like to do?</p>
+  <div class="note"><span>Keep appointments: existing patients stay booked, but those slots will be closed to new bookings. Cancel appointments: the existing doctor-cancellation workflow will cancel them and issue full refunds.</span></div>
+  <div class="actions">
+    <form method="post" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="date" value="{{ pending.date }}">
+      <input type="hidden" name="reason" value="{{ pending.reason }}">
+      <input type="hidden" name="booked_action" value="keep">
+      <button type="submit" class="button primary">Keep booked appointments</button>
+    </form>
+    <form method="post" class="inline-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="date" value="{{ pending.date }}">
+      <input type="hidden" name="reason" value="{{ pending.reason }}">
+      <input type="hidden" name="booked_action" value="cancel">
+      <button type="submit" class="button danger">Cancel booked appointments</button>
+    </form>
+    <a class="button ghost" href="{{ url_for('doctor.blackouts') }}">Go back</a>
+  </div>
+  <ul class="plain-list">
+    {% for slot in pending.slots %}
+      <li><span class="item-main"><span class="item-title">{{ slot.local_start[11:16] }} – {{ slot.local_end[11:16] }}</span><span>{{ slot.consultation_type_name or 'Consultation' }} · {{ slot.patients|length }} booked</span></span></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
 
 <section class="card">
   <h2>Upcoming</h2>

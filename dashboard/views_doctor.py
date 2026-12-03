@@ -37,6 +37,10 @@ def _sync_message(summary):
     kept = summary.get("keptBecauseBooked") or []
     if kept:
         parts.append(f"{len(kept)} kept because patients are booked (cancel those slots separately)")
+    if summary.get("blockedByBlackout"):
+        parts.append(f"{summary['blockedByBlackout']} booked slot(s) blocked from new bookings")
+    if summary.get("reopenedAfterBlackout"):
+        parts.append(f"{summary['reopenedAfterBlackout']} slot(s) reopened")
     if summary.get("missingProfileFields"):
         parts.append("no slots open until your profile is complete")
     return " (" + ", ".join(parts) + ")"
@@ -224,17 +228,61 @@ def availability():
 @role_required("doctor")
 def blackouts():
     if request.method == "POST":
-        body = {"date": request.form.get("date", "")}
-        if request.form.get("reason", "").strip():
-            body["reason"] = request.form["reason"].strip()
+        day = request.form.get("date", "")
+        reason = request.form.get("reason", "").strip()
+        choice = request.form.get("booked_action", "")
+        body = {"date": day}
+        if reason:
+            body["reason"] = reason
         try:
+            # Inspect the doctor's local-day schedule before creating the blackout.
+            schedule_data = api_client.call("GET", "/doctors/me/schedule", params={"date": day, "view": "day"})
+            booked_slots = [
+                slot for slot in schedule_data.get("days", [{}])[0].get("slots", [])
+                if slot.get("status") == "OPEN"
+                and any(patient.get("status") == "CONFIRMED" for patient in slot.get("patients", []))
+            ]
+
+            if booked_slots and choice not in ("keep", "cancel"):
+                data = api_client.call("GET", "/doctors/me/blackouts")
+                return render_template(
+                    "doctor/blackouts.html", blackouts=data["blackouts"], today=date.today().isoformat(),
+                    pending={"date": day, "reason": reason, "slots": booked_slots,
+                             "appointment_count": sum(
+                                 sum(1 for patient in slot.get("patients", []) if patient.get("status") == "CONFIRMED")
+                                 for slot in booked_slots
+                             )},
+                )
+
+            if booked_slots and choice == "cancel":
+                # Use the existing slot-cancel API: it closes each slot and starts
+                # the established Step Functions cancellation/refund/notification flow.
+                for slot in booked_slots:
+                    api_client.call(
+                        "POST", f"/doctors/me/slots/{quote(slot['slot_id'], safe='')}/cancel",
+                        {"reason": reason or "Doctor blackout"},
+                    )
+
             result = api_client.call("POST", "/doctors/me/blackouts", body)
-            flash("Blackout date added" + _sync_message(result.get("slot_sync")), "success")
+            if booked_slots and choice == "cancel":
+                appointment_count = sum(
+                    sum(1 for patient in slot.get("patients", []) if patient.get("status") == "CONFIRMED")
+                    for slot in booked_slots
+                )
+                flash(f"Blackout added. {appointment_count} booked appointment(s) are being cancelled with full refunds.", "success")
+            elif booked_slots:
+                appointment_count = sum(
+                    sum(1 for patient in slot.get("patients", []) if patient.get("status") == "CONFIRMED")
+                    for slot in booked_slots
+                )
+                flash(f"Blackout added. {appointment_count} existing appointment(s) kept; those slots are closed to new bookings.", "success")
+            else:
+                flash("Blackout date added" + _sync_message(result.get("slot_sync")), "success")
             return redirect(url_for("doctor.blackouts"))
         except ApiError as exc:
             flash(exc.message, "error")
     data = api_client.call("GET", "/doctors/me/blackouts")
-    return render_template("doctor/blackouts.html", blackouts=data["blackouts"], today=date.today().isoformat())
+    return render_template("doctor/blackouts.html", blackouts=data["blackouts"], today=date.today().isoformat(), pending=None)
 
 
 @bp.post("/blackouts/<int:blackout_id>/delete")
