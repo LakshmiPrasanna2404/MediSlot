@@ -269,13 +269,21 @@ def blackouts():
                     sum(1 for patient in slot.get("patients", []) if patient.get("status") == "CONFIRMED")
                     for slot in booked_slots
                 )
-                flash(f"Blackout added. {appointment_count} booked appointment(s) are being cancelled with full refunds.", "success")
+                message = (
+                    f"Blackout added. {appointment_count} booked appointment(s) "
+                    "are being cancelled with full refunds."
+                )
+                flash(message, "success")
             elif booked_slots:
                 appointment_count = sum(
                     sum(1 for patient in slot.get("patients", []) if patient.get("status") == "CONFIRMED")
                     for slot in booked_slots
                 )
-                flash(f"Blackout added. {appointment_count} existing appointment(s) kept; those slots are closed to new bookings.", "success")
+                message = (
+                    f"Blackout added. {appointment_count} existing appointment(s) kept; "
+                    "those slots are closed to new bookings."
+                )
+                flash(message, "success")
             else:
                 flash("Blackout date added" + _sync_message(result.get("slot_sync")), "success")
             return redirect(url_for("doctor.blackouts"))
