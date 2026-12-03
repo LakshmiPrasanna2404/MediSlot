@@ -24,10 +24,9 @@ languages and the hospital's name, city and address); otherwise PUT returns
 
 import uuid
 from datetime import UTC, timedelta
+from zoneinfo import ZoneInfo
 
 import pymysql
-
-from zoneinfo import ZoneInfo
 
 from medislot_common import config, db, events, logs, profiles, slots
 from medislot_common.http import APIError, api_handler, identity, parse_body, path_param
