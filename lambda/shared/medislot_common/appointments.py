@@ -5,8 +5,9 @@ heldCount, version, status). A seat is free when status is OPEN and
 bookedCount + heldCount < capacity.
 
 claim_seat (booking) is one DynamoDB transaction:
-    Update the slot   only if status = OPEN and version = the version just read
-                      (so the free-seat count read a moment ago is still true);
+    Update the slot   only if status, version, bookedCount, heldCount and
+                      capacity still match the consistent read, and the
+                      atomic bookedCount < capacity - heldCount guard passes;
                       bookedCount + 1, version + 1
     Put the seat      seats item (slotId, patientId), only if it does not exist
 A version conflict (someone else booked in between) is retried after reading
@@ -155,6 +156,14 @@ def claim_seat(slot_id, patient_id, appointment_id):
             raise APIError(409, "This slot is no longer open")
         if slots.free_seats(item) <= 0:
             raise APIError(409, "This slot is full")
+        # Take a snapshot of every field that determines available capacity.
+        # The condition is evaluated atomically by DynamoDB as part of the
+        # transaction, so a concurrent booking or waitlist hold cannot make
+        # this update consume the same final seat.
+        booked_before = int(item.get("bookedCount", 0))
+        held_before = int(item.get("heldCount", 0))
+        capacity = int(item.get("capacity", 0))
+        booked_limit = capacity - held_before
         try:
             client.transact_write_items(
                 TransactItems=[
@@ -163,9 +172,23 @@ def claim_seat(slot_id, patient_id, appointment_id):
                             "TableName": slot_table.name,
                             "Key": key,
                             "UpdateExpression": "SET bookedCount = bookedCount + :one, version = version + :one",
-                            "ConditionExpression": "#status = :open AND version = :version",
+                            "ConditionExpression": (
+                                "#status = :open AND version = :version "
+                                "AND bookedCount = :booked_before "
+                                "AND heldCount = :held_before "
+                                "AND capacity = :capacity "
+                                "AND bookedCount < :booked_limit"
+                            ),
                             "ExpressionAttributeNames": {"#status": "status"},
-                            "ExpressionAttributeValues": {":one": 1, ":open": "OPEN", ":version": item["version"]},
+                            "ExpressionAttributeValues": {
+                                ":one": 1,
+                                ":open": "OPEN",
+                                ":version": item["version"],
+                                ":booked_before": booked_before,
+                                ":held_before": held_before,
+                                ":capacity": capacity,
+                                ":booked_limit": booked_limit,
+                            },
                         }
                     },
                     {
