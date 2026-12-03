@@ -3,6 +3,7 @@ consultation types, availability, blackouts."""
 
 from datetime import UTC, date, datetime
 from urllib.parse import quote
+from zoneinfo import ZoneInfo
 
 from flask import Blueprint, flash, jsonify, redirect, render_template, request, url_for
 
@@ -235,13 +236,34 @@ def blackouts():
         if reason:
             body["reason"] = reason
         try:
-            # Inspect the doctor's local-day schedule before creating the blackout.
-            schedule_data = api_client.call("GET", "/doctors/me/schedule", params={"date": day, "view": "day"})
-            booked_slots = [
-                slot for slot in schedule_data.get("days", [{}])[0].get("slots", [])
-                if slot.get("status") == "OPEN"
-                and any(patient.get("status") == "CONFIRMED" for patient in slot.get("patients", []))
-            ]
+            # Read confirmed appointments directly from the RDS-backed appointments
+            # endpoint. The schedule endpoint also reads DynamoDB slot records, which
+            # is unnecessary for deciding whether this date needs confirmation.
+            appointments_data = api_client.call(
+                "GET", "/doctors/me/appointments",
+                params={"from": day, "to": day, "status": "CONFIRMED"},
+            )
+            timezone_name = appointments_data.get("timezone", "UTC")
+            zone = ZoneInfo(timezone_name)
+            slots_by_id = {}
+            for appointment in appointments_data.get("appointments", []):
+                slot_id = appointment["slot_id"]
+                slot = slots_by_id.setdefault(slot_id, {
+                    "slot_id": slot_id,
+                    "local_start": datetime.fromisoformat(
+                        str(appointment["slot_start_utc"]).replace("Z", "+00:00")
+                    ).astimezone(zone).isoformat(),
+                    "local_end": datetime.fromisoformat(
+                        str(appointment["slot_end_utc"]).replace("Z", "+00:00")
+                    ).astimezone(zone).isoformat(),
+                    "consultation_type_name": appointment.get("consultation_type_name") or "Consultation",
+                    "patients": [],
+                })
+                slot["patients"].append({
+                    "status": appointment["status"],
+                    "patient_id": appointment.get("patient_id"),
+                })
+            booked_slots = list(slots_by_id.values())
 
             if booked_slots and choice not in ("keep", "cancel"):
                 data = api_client.call("GET", "/doctors/me/blackouts")
