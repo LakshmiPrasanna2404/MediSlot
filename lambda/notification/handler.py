@@ -1,24 +1,15 @@
 """Notification Lambda (architecture box 8: events and notifications).
 
-One EventBridge rule sends every event on medislot-<env>-events to this
-function. It sends a notification for these, once each (medislot_common.dispatch
-writes the dispatch-log key before publishing to SNS):
+The EventBridge rule sends every MediSlot domain event here. Supported events
+produce patient/doctor notifications; each recipient is delivered to the existing
+SNS topic and to the registered email address through SES. The dispatch helper
+uses independent idempotency keys for SNS and email so partial failures retry
+only the channel that did not succeed.
 
-    AppointmentBooked         patient and doctor
-    AppointmentRescheduled    patient and doctor
-    AppointmentCancelled      by the patient: patient and doctor; by the doctor: patient
-    WaitlistOfferIssued       patient
-    WaitlistOfferExpired      patient
-
-(The 24 h and 2 h reminders are sent by the Reminder job.) Other events
-(completed, no-show, seat freed, slot cancelled) have no message of their own.
-
-EventBridge delivers at least once and retries a failed run, so an event can
-arrive twice; the dispatch key makes the second one a no-op. The key is built
-from what the message is about, not from the event id: <appointmentId>#booked,
-<appointmentId>#rescheduled-<n>, <appointmentId>#cancelled,
-<offerId>#offer-issued, <offerId>#offer-expired, each followed by #patient or
-#doctor.
+AppointmentBooked, AppointmentRescheduled, AppointmentCancelled,
+WaitlistOfferIssued, WaitlistOfferExpired and DoctorBlackoutCreated are handled
+here. The 24 h and 2 h reminders are handled by the Reminder job, which uses
+the same SNS + SES dispatcher.
 """
 
 from datetime import UTC, datetime
@@ -78,6 +69,10 @@ def cancelled(data):
         messages.append(("patient", data.get("patientUserId"), dispatch.key(entity, "cancelled", "patient"),
                          "Appointment cancelled by the doctor",
                          f"Dr. {data.get('doctorName')} cancelled your {_appointment_line(data)}.{reason}{refund}"))
+        messages.append(("doctor", data.get("doctorUserId"), dispatch.key(entity, "cancelled", "doctor"),
+                         "Appointment cancellation recorded",
+                         f"You cancelled {data.get('patientName')}'s {data.get('consultationType')} appointment "
+                         f"on {_when(data)}.{refund}"))
     else:
         messages.append(("patient", data.get("patientUserId"), dispatch.key(entity, "cancelled", "patient"),
                          "Appointment cancelled",
@@ -122,12 +117,40 @@ def offer_expired(data):
              f"to the next patient in line.")], data["offerId"], "offer-expired"
 
 
+def blackout_created(data):
+    blackout_date = data.get("blackoutDate") or "the selected date"
+    reason = f" Reason: {data['reason']}." if data.get("reason") else ""
+    retained = data.get("retainedAppointments") or []
+    messages = []
+    for appointment in retained:
+        appointment_id = appointment["appointmentId"]
+        messages.append((
+            "patient", appointment.get("patientUserId"),
+            dispatch.key(appointment_id, "blackout-kept", "patient"),
+            "Your MediSlot appointment is still confirmed",
+            f"Your appointment with Dr. {appointment.get('doctorName')} on "
+            f"{appointment.get('localStart')} ({appointment.get('timezone')}) remains confirmed. "
+            f"The doctor has marked {blackout_date} as unavailable, but your existing booking is being kept."
+            f"{reason}",
+        ))
+    messages.append((
+        "doctor", data.get("doctorUserId"),
+        dispatch.key(data.get("blackoutId", blackout_date), "blackout-created", "doctor"),
+        "MediSlot blackout date saved",
+        f"Your blackout for {blackout_date} has been saved. "
+        f"{len(retained)} existing confirmed appointment(s) were kept and their slots are closed to new bookings."
+        f"{reason}",
+    ))
+    return messages, data.get("blackoutId", blackout_date), "blackout-created"
+
+
 BUILDERS = {
     "AppointmentBooked": booked,
     "AppointmentRescheduled": rescheduled,
     "AppointmentCancelled": cancelled,
     "WaitlistOfferIssued": offer_issued,
     "WaitlistOfferExpired": offer_expired,
+    "DoctorBlackoutCreated": blackout_created,
 }
 
 

@@ -16,9 +16,9 @@ cancelled appointment gets no reminder. The sweeper only sends a reminder that
 fell due within CONFIG_REMINDERS_SWEEP_GRACE_MINUTES, for an appointment booked
 before that moment (a booking made 3 h before the start gets no 24 h reminder).
 
-Exactly once: the dispatch-log key <appointmentId>#reminder-<hours>h#patient is
-written before the SNS publish, so a repeated run, or the schedule and the
-sweeper both firing, send it once.
+Exactly once: separate dispatch-log keys protect the SNS publication and SES
+email delivery for <appointmentId>#reminder-<hours>h#patient. A retry after a
+partial channel failure only retries the channel that did not succeed.
 """
 
 from datetime import UTC, datetime, timedelta

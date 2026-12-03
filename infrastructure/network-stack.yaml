@@ -224,10 +224,6 @@ Conditions:
     - !Ref EnableSESEndpoint
     - 'true'
 
-  CreateSchedulerOrSESEndpoint: !Or
-    - !Condition CreateSchedulerEndpoint
-    - !Condition CreateSESEndpoint
-
   CreateAnyInterfaceEndpoint: !Or
     - !Condition CreateSSMEndpoint
     - !Condition CreateCloudWatchLogsEndpoint
@@ -238,7 +234,8 @@ Conditions:
     - !Condition CreateSQSEndpoint
     - !Condition CreateXRayEndpoint
     - !Condition CreateMonitoringEndpoint
-    - !Condition CreateSchedulerOrSESEndpoint
+    - !Condition CreateSchedulerEndpoint
+    - !Condition CreateSESEndpoint
 
 Resources:
 
