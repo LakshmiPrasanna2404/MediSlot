@@ -176,10 +176,13 @@ def claim_seat(slot_id, patient_id, appointment_id):
                                 "#status = :open AND version = :version "
                                 "AND bookedCount = :booked_before "
                                 "AND heldCount = :held_before "
-                                "AND capacity = :capacity "
+                                "AND #capacity = :capacity "
                                 "AND bookedCount < :booked_limit"
                             ),
-                            "ExpressionAttributeNames": {"#status": "status"},
+                            "ExpressionAttributeNames": {
+                                "#status": "status",
+                                "#capacity": "capacity",
+                            },
                             "ExpressionAttributeValues": {
                                 ":one": 1,
                                 ":open": "OPEN",
