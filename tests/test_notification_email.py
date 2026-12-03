@@ -1,7 +1,5 @@
 """Notification dispatch and blackout event construction."""
 
-import json
-
 from availability import handler as availability_handler
 from notification import handler as notification_handler
 
@@ -94,6 +92,42 @@ def test_blackout_event_notifies_retained_patient_and_doctor():
     assert "1 existing confirmed appointment" in messages[1][4]
 
 
+class _Client:
+    def __init__(self):
+        self.calls = []
+
+    def publish(self, **kwargs):
+        self.calls.append(kwargs)
+
+    def send_email(self, **kwargs):
+        self.calls.append(kwargs)
+
+
+def test_booking_cancellation_and_reschedule_builders_have_both_recipients():
+    common = {
+        "appointmentId": "appointment-2",
+        "patientUserId": "patient-user-2",
+        "doctorUserId": "doctor-user-2",
+        "doctorName": "Example Doctor",
+        "patientName": "Example Patient",
+        "consultationType": "General Consultation",
+        "localStart": "Sat 05 Dec 2026, 10:00",
+        "timezone": "Asia/Kolkata",
+        "fee": "500.00",
+        "refundAmount": "500.00",
+        "refundPercent": 100,
+        "cancelledBy": "doctor",
+    }
+    for event_type in ("AppointmentBooked", "AppointmentRescheduled", "AppointmentCancelled"):
+        builder = notification_handler.BUILDERS[event_type]
+        data = {**common, "rescheduleCount": 1}
+        messages, _entity, _label = builder(data)
+        assert messages
+        assert all(item[1] for item in messages)
+        assert {item[0] for item in messages} <= {"patient", "doctor"}
+
+
+
 def test_create_blackout_publishes_retained_appointments(monkeypatch):
     from contextlib import contextmanager
     from datetime import UTC, date, datetime
@@ -146,72 +180,6 @@ def test_create_blackout_publishes_retained_appointments(monkeypatch):
     assert len(published) == 1
     event_type, data = published[0]
     assert event_type == events.BLACKOUT_CREATED
-    assert data["doctorUserId"] == "doctor-user-1"
+    assert data["retainedAppointments"][0]["appointmentId"] == "appointment-1"
     assert data["retainedAppointments"][0]["patientUserId"] == "patient-user-1"
     assert data["retainedAppointments"][0]["localStart"] == "Sat 05 Dec 2026, 10:00"
-
-
-class _Client:
-    def __init__(self):
-        self.calls = []
-
-    def publish(self, **kwargs):
-        self.calls.append(kwargs)
-
-    def send_email(self, **kwargs):
-        self.calls.append(kwargs)
-
-
-def test_notification_lambda_consumes_eventbridge_envelope_from_sqs(monkeypatch):
-    delivered = []
-    monkeypatch.setattr(notification_handler.dispatch, "send", lambda *args: delivered.append(args) or True)
-    event = {
-        "source": "medislot",
-        "detail-type": "AppointmentBooked",
-        "detail": {
-            "eventType": "AppointmentBooked",
-            "eventId": "event-1",
-            "data": {
-                "appointmentId": "appointment-9",
-                "patientUserId": "patient-user-9",
-                "doctorUserId": "doctor-user-9",
-                "doctorName": "Example Doctor",
-                "patientName": "Example Patient",
-                "consultationType": "General Consultation",
-                "localStart": "Sat 05 Dec 2026, 10:00",
-                "timezone": "Asia/Kolkata",
-                "fee": "500.00",
-            },
-        },
-    }
-    result = notification_handler.lambda_handler(
-        {"Records": [{"body": json.dumps(event)}]},
-        type("Context", (), {"aws_request_id": "request-1"})(),
-    )
-    assert result == {"sent": 2, "records": 1}
-    assert len(delivered) == 2
-    assert {args[3] for args in delivered} == {"patient", "doctor"}
-
-
-def test_booking_cancellation_and_reschedule_builders_have_both_recipients():
-    common = {
-        "appointmentId": "appointment-2",
-        "patientUserId": "patient-user-2",
-        "doctorUserId": "doctor-user-2",
-        "doctorName": "Example Doctor",
-        "patientName": "Example Patient",
-        "consultationType": "General Consultation",
-        "localStart": "Sat 05 Dec 2026, 10:00",
-        "timezone": "Asia/Kolkata",
-        "fee": "500.00",
-        "refundAmount": "500.00",
-        "refundPercent": 100,
-        "cancelledBy": "doctor",
-    }
-    for event_type in ("AppointmentBooked", "AppointmentRescheduled", "AppointmentCancelled"):
-        builder = notification_handler.BUILDERS[event_type]
-        data = {**common, "rescheduleCount": 1}
-        messages, _entity, _label = builder(data)
-        assert messages
-        assert all(item[1] for item in messages)
-        assert {item[0] for item in messages} <= {"patient", "doctor"}

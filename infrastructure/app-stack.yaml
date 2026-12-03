@@ -1429,69 +1429,13 @@ Resources:
         - Key: Environment
           Value: !Ref Environment
 
-  # Durable notification path: EventBridge -> SQS -> Notification Lambda.
-  NotificationDeadLetterQueue:
-    Type: AWS::SQS::Queue
-    Properties:
-      QueueName: !Sub medislot-${Environment}-notification-dlq
-      MessageRetentionPeriod: 1209600
-      SqsManagedSseEnabled: true
-      Tags:
-        - Key: Project
-          Value: MediSlot
-        - Key: Environment
-          Value: !Ref Environment
-
-  NotificationQueue:
-    Type: AWS::SQS::Queue
-    Properties:
-      QueueName: !Sub medislot-${Environment}-notification-queue
-      VisibilityTimeout: 180
-      MessageRetentionPeriod: 345600
-      SqsManagedSseEnabled: true
-      RedrivePolicy:
-        deadLetterTargetArn: !GetAtt NotificationDeadLetterQueue.Arn
-        maxReceiveCount: 5
-      Tags:
-        - Key: Project
-          Value: MediSlot
-        - Key: Environment
-          Value: !Ref Environment
-
-  NotificationQueuePolicy:
-    Type: AWS::SQS::QueuePolicy
-    Properties:
-      Queues:
-        - !Ref NotificationQueue
-      PolicyDocument:
-        Version: '2012-10-17'
-        Statement:
-          - Sid: AllowOnlyMediSlotEventBridgeRule
-            Effect: Allow
-            Principal:
-              Service: events.amazonaws.com
-            Action: sqs:SendMessage
-            Resource: !GetAtt NotificationQueue.Arn
-            Condition:
-              ArnEquals:
-                aws:SourceArn: !GetAtt NotificationRule.Arn
-
-  NotificationQueueEventSource:
-    Type: AWS::Lambda::EventSourceMapping
-    DependsOn: NotificationQueuePolicy
-    Properties:
-      EventSourceArn: !GetAtt NotificationQueue.Arn
-      FunctionName: !GetAtt NotificationFunction.Arn
-      Enabled: true
-      BatchSize: 10
-      MaximumBatchingWindowInSeconds: 5
-
-  # All MediSlot domain events enter the durable notification queue.
+  # One rule per consumer, straight to Lambda (no queue). The Notification
+  # Lambda reads every event on the bus; the Waitlist Processor only SlotSeatFreed.
   NotificationRule:
     Type: AWS::Events::Rule
     Properties:
       Name: !Sub medislot-${Environment}-notification
-      Description: Every MediSlot domain event is queued for notification processing
+      Description: Every MediSlot event goes to the Notification Lambda
       EventBusName: !ImportValue
         Fn::Sub: medislot-${Environment}-event-bus-name
       EventPattern:
@@ -1499,11 +1443,19 @@ Resources:
           - medislot
       State: ENABLED
       Targets:
-        - Id: notification-queue
-          Arn: !GetAtt NotificationQueue.Arn
+        - Id: notification
+          Arn: !GetAtt NotificationFunction.Arn
           RetryPolicy:
-            MaximumRetryAttempts: 5
-            MaximumEventAgeInSeconds: 86400
+            MaximumRetryAttempts: 3
+            MaximumEventAgeInSeconds: 3600
+
+  NotificationRuleInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !GetAtt NotificationFunction.Arn
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt NotificationRule.Arn
 
   WaitlistProcessorRule:
     Type: AWS::Events::Rule
