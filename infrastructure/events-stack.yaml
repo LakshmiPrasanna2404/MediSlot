@@ -15,18 +15,6 @@ Parameters:
       - prod
     Description: Deployment environment
 
-  NotificationEmail:
-    Type: String
-    Default: ''
-    Description: >-
-      Optional e-mail address subscribed to both notification topics, to see the
-      messages arrive. Leave empty to publish to the topics only (messages are
-      verified on the topic; real delivery is out of scope). The address must
-      confirm the subscription e-mail from SNS.
-
-Conditions:
-  HasNotificationEmail: !Not [!Equals [!Ref NotificationEmail, '']]
-
 Resources:
   # Every MediSlot domain event: source "medislot", detail-type = event type,
   # detail = {eventId, eventType, occurredAt, correlationId, data}.
@@ -66,22 +54,6 @@ Resources:
           Value: MediSlot
         - Key: Environment
           Value: !Ref Environment
-
-  PatientNotificationsEmail:
-    Type: AWS::SNS::Subscription
-    Condition: HasNotificationEmail
-    Properties:
-      TopicArn: !Ref PatientNotificationsTopic
-      Protocol: email
-      Endpoint: !Ref NotificationEmail
-
-  DoctorNotificationsEmail:
-    Type: AWS::SNS::Subscription
-    Condition: HasNotificationEmail
-    Properties:
-      TopicArn: !Ref DoctorNotificationsTopic
-      Protocol: email
-      Endpoint: !Ref NotificationEmail
 
 Outputs:
   EventBusName:

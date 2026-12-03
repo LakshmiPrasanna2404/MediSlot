@@ -1,8 +1,10 @@
 """Notification dispatch and blackout event construction."""
 
-from notification import handler as notification_handler
+import json
 
-from medislot_common import config, db, dispatch
+from availability import handler as availability_handler
+from medislot_common import config, db, dispatch, events
+from notification import handler as notification_handler
 
 
 class _Table:
@@ -124,3 +126,85 @@ def test_booking_cancellation_and_reschedule_builders_have_both_recipients():
         assert messages
         assert all(item[1] for item in messages)
         assert {item[0] for item in messages} <= {"patient", "doctor"}
+
+
+def test_sqs_record_is_unwrapped_and_processed(monkeypatch):
+    calls = []
+
+    def fake_handle(event, _context):
+        calls.append(event)
+        return 2
+
+    monkeypatch.setattr(notification_handler, "_handle_event", fake_handle)
+    eventbridge_event = {
+        "source": "medislot",
+        "detail-type": "AppointmentBooked",
+        "detail": {"eventType": "AppointmentBooked", "data": {}},
+    }
+    result = notification_handler.lambda_handler(
+        {"Records": [{"body": json.dumps(eventbridge_event)}]}, None
+    )
+    assert result == {"sent": 2, "records": 1}
+    assert calls == [eventbridge_event]
+
+
+def test_create_blackout_publishes_retained_appointments(monkeypatch):
+    from datetime import date, datetime
+
+    class Cursor:
+        lastrowid = 42
+
+        def execute(self, *_args):
+            pass
+
+        def fetchall(self):
+            return [{
+                "appointment_id": "appointment-10",
+                "slot_id": "slot-10",
+                "status": "CONFIRMED",
+                "consultation_type_id": 1,
+                "consultation_type_name": "General Consultation",
+                "consultation_fee": 500,
+                "slot_start_utc": datetime(2026, 12, 5, 4, 30),
+                "slot_end_utc": datetime(2026, 12, 5, 5, 0),
+                "timezone": "Asia/Kolkata",
+                "doctor_id": 7,
+                "doctor_user_id": "doctor-user-1",
+                "doctor_first_name": "Example",
+                "doctor_last_name": "Doctor",
+                "patient_id": 9,
+                "patient_user_id": "patient-user-1",
+                "patient_first_name": "Test",
+                "patient_last_name": "Patient",
+            }]
+
+    class Transaction:
+        def __enter__(self):
+            return Cursor()
+
+        def __exit__(self, *_args):
+            return False
+
+    published = []
+    monkeypatch.setattr(availability_handler, "parse_body", lambda _event: {
+        "date": "2026-12-05", "reason": "Conference"
+    })
+    monkeypatch.setattr(availability_handler.db, "transaction", lambda: Transaction())
+    monkeypatch.setattr(availability_handler, "_doctor", lambda _cur, _event: {
+        "doctor_id": 7, "user_id": "doctor-user-1", "timezone": "Asia/Kolkata"
+    })
+    monkeypatch.setattr(availability_handler.slots, "local_today", lambda *_args: date(2026, 12, 1))
+    monkeypatch.setattr(availability_handler.slots, "now_utc", lambda: datetime(2026, 12, 1))
+    monkeypatch.setattr(events, "publish", lambda *items: published.extend(items))
+    monkeypatch.setattr(availability_handler, "_sync", lambda _doctor_id: {})
+
+    status, response = availability_handler.create_blackout({})
+
+    assert status == 201
+    assert response["blackout"]["blackout_id"] == 42
+    assert len(published) == 1
+    event_type, data = published[0]
+    assert event_type == events.BLACKOUT_CREATED
+    assert data["doctorUserId"] == "doctor-user-1"
+    assert data["blackoutDate"] == "2026-12-05"
+    assert data["retainedAppointments"][0]["patientUserId"] == "patient-user-1"
