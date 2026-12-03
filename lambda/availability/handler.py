@@ -23,11 +23,13 @@ languages and the hospital's name, city and address); otherwise PUT returns
 """
 
 import uuid
-from datetime import timedelta
+from datetime import UTC, timedelta
 
 import pymysql
 
-from medislot_common import config, db, logs, profiles, slots
+from zoneinfo import ZoneInfo
+
+from medislot_common import config, db, events, logs, profiles, slots
 from medislot_common.http import APIError, api_handler, identity, parse_body, path_param
 from medislot_common.validation import clock, integer, iso_date, reject_unknown, text
 
@@ -177,9 +179,67 @@ def create_blackout(event):
         except pymysql.err.IntegrityError:
             raise APIError(409, "That date is already a blackout date") from None
         blackout_id = cur.lastrowid
-    logs.info("blackout date added", doctorId=doctor["doctor_id"], blackoutId=blackout_id, date=day)
+
+        # Keep confirmed appointments intact. A blackout closes availability to
+        # new bookings, but existing patients and the doctor must be informed.
+        range_start, range_end = slots.doctor_local_range(doctor["timezone"], day, 1)
+        cur.execute(
+            """SELECT a.appointment_id, a.slot_start_utc, a.slot_end_utc,
+                      ct.name AS consultation_type_name, pu.user_id AS patient_user_id,
+                      pu.first_name AS patient_first_name, pu.last_name AS patient_last_name
+               FROM appointments a
+               JOIN patients p ON p.patient_id = a.patient_id
+               JOIN users pu ON pu.user_id = p.user_id
+               JOIN consultation_types ct ON ct.consultation_type_id = a.consultation_type_id
+               WHERE a.doctor_id = %s AND a.status = 'CONFIRMED'
+                 AND a.slot_start_utc >= %s AND a.slot_start_utc < %s
+               ORDER BY a.slot_start_utc, a.appointment_id""",
+            (doctor["doctor_id"], range_start, range_end),
+        )
+        retained_rows = cur.fetchall()
+
+    zone = ZoneInfo(doctor["timezone"])
+    retained = []
+    for row in retained_rows:
+        start = row["slot_start_utc"]
+        end = row["slot_end_utc"]
+        if start.tzinfo is None:
+            start = start.replace(tzinfo=UTC)
+        if end.tzinfo is None:
+            end = end.replace(tzinfo=UTC)
+        patient_name = " ".join(
+            part for part in (row.get("patient_first_name"), row.get("patient_last_name")) if part
+        )
+        retained.append({
+            "appointmentId": row["appointment_id"],
+            "patientUserId": row["patient_user_id"],
+            "patientName": patient_name,
+            "doctorName": " ".join(
+                part for part in (doctor.get("first_name"), doctor.get("last_name")) if part
+            ),
+            "consultationType": row.get("consultation_type_name"),
+            "localStart": start.astimezone(zone).strftime("%a %d %b %Y, %H:%M"),
+            "localEnd": end.astimezone(zone).strftime("%a %d %b %Y, %H:%M"),
+            "timezone": doctor["timezone"],
+        })
+
+    logs.info("blackout date added", doctorId=doctor["doctor_id"], blackoutId=blackout_id,
+              date=day, retainedAppointments=len(retained))
+    events.publish((events.BLACKOUT_CREATED, {
+        "blackoutId": str(blackout_id),
+        "blackoutDate": day.isoformat(),
+        "reason": reason,
+        "doctorId": doctor["doctor_id"],
+        "doctorUserId": doctor["user_id"],
+        "doctorName": " ".join(
+            part for part in (doctor.get("first_name"), doctor.get("last_name")) if part
+        ),
+        "timezone": doctor["timezone"],
+        "retainedAppointments": retained,
+    }))
     return 201, {
         "blackout": {"blackout_id": blackout_id, "date": day, "reason": reason},
+        "retained_appointments": len(retained),
         "slot_sync": _sync(doctor["doctor_id"]),
     }
 
