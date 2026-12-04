@@ -10,13 +10,13 @@ free_seats = 0 so the UI can show them as full.
 
 from datetime import timedelta
 
-from medislot_common import config, db, logs, slots
+from medislot_common import config, db, logs, profiles, slots
 from medislot_common.http import APIError, api_handler, identity, path_param, query
 from medislot_common.validation import integer, iso_date, uuid_value
 
 
 def lookup(event):
-    identity(event, "patient")
+    caller = identity(event, "patient")
     doctor_id = uuid_value(path_param(event, "doctorId"), "doctorId")
     params = query(event)
     unknown = sorted(set(params) - {"from", "to", "consultationTypeId"})
@@ -57,7 +57,29 @@ def lookup(event):
 
     start_utc, end_utc = slots.doctor_local_range(tz_name, first, (last - first).days + 1)
     start_iso = max(slots.iso_utc(start_utc), slots.iso_utc(now))
-    items = slots.query_doctor_slots(config.table("SLOTS_TABLE"), doctor_id, start_iso, slots.iso_utc(end_utc))
+    end_iso = slots.iso_utc(end_utc)
+
+    # Look up this patient's confirmed appointments in the same time window.
+    # This is intentionally patient-scoped: another patient's booking must not
+    # change what the current patient sees or prevent them from booking.
+    with db.connection().cursor() as cur:
+        patient = profiles.require_patient(cur, caller.user_id)
+        cur.execute(
+            """SELECT appointment_id, slot_id
+               FROM appointments
+               WHERE patient_id = %s
+                 AND status = 'CONFIRMED'
+                 AND slot_start_utc >= %s
+                 AND slot_start_utc < %s""",
+            (patient["patient_id"], start_utc.replace(tzinfo=None), end_utc.replace(tzinfo=None)),
+        )
+        patient_appointments = {
+            row["slot_id"]: row["appointment_id"] for row in cur.fetchall()
+        }
+
+    items = slots.query_doctor_slots(
+        config.table("SLOTS_TABLE"), doctor_id, start_iso, end_iso
+    )
 
     result = []
     for item in sorted(items, key=lambda i: i["startTime"]):
@@ -69,6 +91,9 @@ def lookup(event):
         entry = slots.slot_view(item)
         entry["consultation_type_name"] = types[type_id]["name"]
         entry["fee"] = types[type_id]["fee"]
+        appointment_id = patient_appointments.get(entry["slot_id"])
+        entry["patient_has_appointment"] = appointment_id is not None
+        entry["patient_appointment_id"] = appointment_id
         result.append(entry)
     logs.info("slots looked up", doctorId=doctor_id, dateFrom=first, dateTo=last, consultationTypeId=type_filter,
               slots=len(result), fullSlots=sum(1 for entry in result if entry["free_seats"] == 0))

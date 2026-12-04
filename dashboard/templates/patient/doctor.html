@@ -62,7 +62,17 @@
       <h3 class="day-label">{{ day|long_date }} <small>{{ open_count }} open</small></h3>
       <div class="slot-grid">
         {% for s in day_slots %}
-          {% if s.free_seats == 0 %}
+          {% if s.patient_has_appointment %}
+          <div class="slot booked">
+            <span class="slot-time">{{ s.local_start|local_time }}</span>
+            <span class="slot-type">{{ s.consultation_type_name }}</span>
+            <span class="slot-fee">{{ s.fee|money }}</span>
+            <span class="slot-seats">Already booked by you</span>
+            <a class="link-button" href="{{ url_for('patient.appointments') }}">
+              {{ icon('calendar', 14) }}View appointment
+            </a>
+          </div>
+          {% elif s.free_seats == 0 %}
           <div class="slot full">
             <span class="slot-time">{{ s.local_start|local_time }}</span>
             <span class="slot-type">{{ s.consultation_type_name }}</span>
