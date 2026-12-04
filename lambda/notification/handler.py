@@ -144,10 +144,70 @@ def blackout_created(data):
     return messages, data.get("blackoutId", blackout_date), "blackout-created"
 
 
+def completed(data):
+    """Notify both sides when the doctor records a consultation as completed."""
+    entity = data["appointmentId"]
+    marked_by = data.get("markedBy") or "doctor"
+    if marked_by == "doctor":
+        patient_text = (
+            f"Your appointment {_appointment_line(data)} has been marked as completed by the doctor."
+        )
+        doctor_text = (
+            f"You marked {data.get('patientName')}'s {data.get('consultationType')} appointment "
+            f"on {_when(data)} as completed."
+        )
+    else:
+        patient_text = f"Your appointment {_appointment_line(data)} has been marked as completed."
+        doctor_text = (
+            f"{data.get('patientName')}'s {data.get('consultationType')} appointment "
+            f"on {_when(data)} has been marked as completed."
+        )
+    return [
+        ("patient", data.get("patientUserId"), dispatch.key(entity, "completed", "patient"),
+         "Appointment completed", patient_text),
+        ("doctor", data.get("doctorUserId"), dispatch.key(entity, "completed", "doctor"),
+         "Appointment marked completed", doctor_text),
+    ], entity, "completed"
+
+
+def no_show(data):
+    """Notify both sides when an appointment becomes NO_SHOW (system or doctor)."""
+    entity = data["appointmentId"]
+    marked_by = data.get("markedBy") or "system"
+    if marked_by == "system":
+        patient_text = (
+            f"Your appointment {_appointment_line(data)} was automatically marked as NO-SHOW "
+            "because no outcome was recorded within 30 minutes after the scheduled end time. "
+            "No refund applies."
+        )
+        doctor_text = (
+            f"{data.get('patientName')}'s {data.get('consultationType')} appointment on {_when(data)} "
+            "was automatically marked as NO-SHOW because no outcome was recorded within 30 minutes "
+            "after the scheduled end time. No refund applies."
+        )
+    else:
+        patient_text = (
+            f"Your appointment {_appointment_line(data)} was marked as NO-SHOW by the doctor. "
+            "No refund applies."
+        )
+        doctor_text = (
+            f"You marked {data.get('patientName')}'s {data.get('consultationType')} appointment "
+            f"on {_when(data)} as NO-SHOW. No refund applies."
+        )
+    return [
+        ("patient", data.get("patientUserId"), dispatch.key(entity, "no-show", "patient"),
+         "Appointment marked as no-show", patient_text),
+        ("doctor", data.get("doctorUserId"), dispatch.key(entity, "no-show", "doctor"),
+         "Appointment marked as no-show", doctor_text),
+    ], entity, "no-show"
+
+
 BUILDERS = {
     "AppointmentBooked": booked,
     "AppointmentRescheduled": rescheduled,
     "AppointmentCancelled": cancelled,
+    "AppointmentCompleted": completed,
+    "AppointmentNoShow": no_show,
     "WaitlistOfferIssued": offer_issued,
     "WaitlistOfferExpired": offer_expired,
     "DoctorBlackoutCreated": blackout_created,

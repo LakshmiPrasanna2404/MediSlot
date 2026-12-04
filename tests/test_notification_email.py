@@ -183,3 +183,63 @@ def test_create_blackout_publishes_retained_appointments(monkeypatch):
     assert data["retainedAppointments"][0]["appointmentId"] == "appointment-1"
     assert data["retainedAppointments"][0]["patientUserId"] == "patient-user-1"
     assert data["retainedAppointments"][0]["localStart"] == "Sat 05 Dec 2026, 10:00"
+
+
+
+def test_completed_event_builds_patient_and_doctor_notifications():
+    data = {
+        "appointmentId": "appointment-completed-1",
+        "patientUserId": "patient-user-1",
+        "doctorUserId": "doctor-user-1",
+        "doctorName": "Example Doctor",
+        "patientName": "Example Patient",
+        "consultationType": "General Consultation",
+        "localStart": "Fri 04 Dec 2026, 10:00",
+        "timezone": "Asia/Kolkata",
+        "markedBy": "doctor",
+    }
+    messages, entity, label = notification_handler.completed(data)
+    assert entity == "appointment-completed-1"
+    assert label == "completed"
+    assert [message[0] for message in messages] == ["patient", "doctor"]
+    assert all(message[1] for message in messages)
+    assert "completed by the doctor" in messages[0][4]
+    assert "You marked" in messages[1][4]
+
+
+def test_system_no_show_event_notifies_patient_and_doctor_about_30_minute_rule():
+    data = {
+        "appointmentId": "appointment-no-show-1",
+        "patientUserId": "patient-user-1",
+        "doctorUserId": "doctor-user-1",
+        "doctorName": "Example Doctor",
+        "patientName": "Example Patient",
+        "consultationType": "General Consultation",
+        "localStart": "Fri 04 Dec 2026, 10:00",
+        "timezone": "Asia/Kolkata",
+        "markedBy": "system",
+    }
+    messages, entity, label = notification_handler.no_show(data)
+    assert entity == "appointment-no-show-1"
+    assert label == "no-show"
+    assert [message[0] for message in messages] == ["patient", "doctor"]
+    assert all(message[1] for message in messages)
+    assert all("30 minutes" in message[4] for message in messages)
+    assert all("No refund applies" in message[4] for message in messages)
+
+
+def test_doctor_marked_no_show_notification_does_not_claim_automatic_rule():
+    data = {
+        "appointmentId": "appointment-no-show-2",
+        "patientUserId": "patient-user-2",
+        "doctorUserId": "doctor-user-2",
+        "doctorName": "Example Doctor",
+        "patientName": "Example Patient",
+        "consultationType": "General Consultation",
+        "localStart": "Fri 04 Dec 2026, 10:00",
+        "timezone": "Asia/Kolkata",
+        "markedBy": "doctor",
+    }
+    messages, _entity, _label = notification_handler.no_show(data)
+    assert "by the doctor" in messages[0][4]
+    assert "30 minutes" not in messages[0][4]

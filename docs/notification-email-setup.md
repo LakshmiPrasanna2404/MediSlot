@@ -30,8 +30,8 @@ After the workflow completes successfully, use real test patient and doctor acco
 2. **Patient cancellation:** cancel a confirmed appointment. Confirm cancellation emails arrive at the patient and doctor addresses.
 3. **Doctor cancellation:** cancel a booked slot from the doctor dashboard. Confirm the patient receives cancellation and refund details.
 4. **Reschedule:** move a confirmed appointment to another available slot. Confirm both patient and doctor receive the new appointment time.
-5. **Blackout / Keep:** create a blackout on a date with confirmed appointments and choose Keep. Confirm each affected patient receives a message that the appointment remains confirmed and the doctor receives the blackout summary.
-6. **Blackout / Cancel:** create a blackout on a date with confirmed appointments and choose Cancel. Confirm patients receive cancellation/refund emails and the doctor receives the blackout summary.
+5. **Completion:** mark a started appointment COMPLETED from the doctor schedule. Confirm both patient and doctor receive an email.\n6. **No-show:** allow a test appointment to pass its end time plus the configured 30-minute grace period (or mark it NO_SHOW from the doctor schedule). Confirm both patient and doctor receive an email. The automatic job continues to mark still-CONFIRMED appointments NO_SHOW after 30 minutes.\n7. **Blackout / Keep:** create a blackout on a date with confirmed appointments and choose Keep. Confirm each affected patient receives a message that the appointment remains confirmed and the doctor receives the blackout summary.
+8. **Blackout / Cancel:** create a blackout on a date with confirmed appointments and choose Cancel. Confirm patients receive cancellation/refund emails and the doctor receives the blackout summary.
 
 Check `/aws/lambda/medislot-dev-notification` and `/aws/lambda/medislot-dev-reminder` in CloudWatch. Successful sends log `SES email sent`; failures log `SES email delivery failed` with the AWS error. A successful SES API response means SES accepted the message, not that it reached the inbox; also check inbox, spam, bounces and complaints.
 

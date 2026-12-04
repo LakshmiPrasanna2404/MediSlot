@@ -27,6 +27,9 @@
             <span class="num">{{ a.consultation_fee|money }}</span>
             {% if a.reschedule_count %}<span>{{ icon('calendar-check', 14) }}Rescheduled {{ a.reschedule_count }} time{{ 's' if a.reschedule_count != 1 }}</span>{% endif %}
           </span>
+          {% if a.status == 'NO_SHOW' %}
+            <span class="refund-line">{{ icon('alert-circle', 14) }}This appointment was recorded as a no-show. No refund applies.</span>
+          {% endif %}
           {% if a.refund %}
             <span class="refund-line">
               {% if a.refund.refund_amount|float > 0 %}{{ icon('receipt', 14) }}Refunded {{ a.refund.refund_amount|money }} ({{ a.refund.refund_percent }}%)
