@@ -57,9 +57,6 @@
                 <div class="patient">
                   <span>{{ p|person_name('patient_') }}</span>
                   <span class="chip status-{{ p.status|lower }}">{{ p.status|status_label }}</span>
-                  {% if p.status == 'NO_SHOW' %}
-                    <span class="muted">No-show recorded; no refund applies.</span>
-                  {% endif %}
                   {% if p.status == 'CONFIRMED' and started %}
                     <form method="post" action="{{ url_for('doctor.outcome', appointment_id=p.appointment_id) }}" class="outcome-actions">
                       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">

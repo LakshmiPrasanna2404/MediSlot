@@ -243,3 +243,8 @@ def test_doctor_marked_no_show_notification_does_not_claim_automatic_rule():
     messages, _entity, _label = notification_handler.no_show(data)
     assert "by the doctor" in messages[0][4]
     assert "30 minutes" not in messages[0][4]
+
+
+def test_completed_and_no_show_events_are_registered_with_notification_handler():
+    assert notification_handler.BUILDERS[events.COMPLETED] is notification_handler.completed
+    assert notification_handler.BUILDERS[events.NO_SHOW] is notification_handler.no_show
