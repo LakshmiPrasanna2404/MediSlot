@@ -7,7 +7,7 @@ for end-to-end verification of SELECT ... FOR UPDATE and the per-patient cap.
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC
 from threading import Barrier
 from types import SimpleNamespace
 
