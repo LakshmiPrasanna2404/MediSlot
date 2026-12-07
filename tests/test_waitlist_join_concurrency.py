@@ -8,16 +8,15 @@ for end-to-end verification of SELECT ... FOR UPDATE and the per-patient cap.
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
 from threading import Barrier
 from types import SimpleNamespace
 
-import boto3
 from moto import mock_aws
+from waitlist import handler
 
 from medislot_common import config
 from medislot_common.http import APIError
-from waitlist import handler
-
 
 SLOT_ID = "doctor-1#2099-01-01T10:00:00Z"
 START_TIME = "2099-01-01T10:00:00Z"
