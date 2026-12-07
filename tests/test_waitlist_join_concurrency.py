@@ -1,3 +1,4 @@
+
 """Concurrent patient joins for POST /slots/{slotId}/waitlist.
 
 These tests exercise the real join handler and DynamoDB operations using Moto.
@@ -7,16 +8,15 @@ for end-to-end verification of SELECT ... FOR UPDATE and the per-patient cap.
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from datetime import UTC
 from threading import Barrier
 from types import SimpleNamespace
 
 import boto3
 from moto import mock_aws
 
-from waitlist import handler
 from medislot_common import config
 from medislot_common.http import APIError
+from waitlist import handler
 
 
 SLOT_ID = "doctor-1#2099-01-01T10:00:00Z"
@@ -50,6 +50,7 @@ def _create_tables(monkeypatch):
     config.reset_caches()
 
     dynamodb = boto3.resource("dynamodb", region_name="us-east-1")
+
     slots_table = dynamodb.create_table(
         TableName="doctor-slots",
         KeySchema=[
@@ -62,6 +63,7 @@ def _create_tables(monkeypatch):
         ],
         BillingMode="PAY_PER_REQUEST",
     )
+
     waitlist_table = dynamodb.create_table(
         TableName="waitlist",
         KeySchema=[
@@ -86,18 +88,26 @@ def _create_tables(monkeypatch):
         GlobalSecondaryIndexes=[
             {
                 "IndexName": "GSI_Patient_Waitlists",
-                "KeySchema": [{"AttributeName": "patientId", "KeyType": "HASH"}],
+                "KeySchema": [
+                    {"AttributeName": "patientId", "KeyType": "HASH"}
+                ],
                 "Projection": {"ProjectionType": "ALL"},
             }
         ],
         BillingMode="PAY_PER_REQUEST",
     )
+
     dynamodb.create_table(
         TableName="hold-offers",
-        KeySchema=[{"AttributeName": "offerId", "KeyType": "HASH"}],
-        AttributeDefinitions=[{"AttributeName": "offerId", "AttributeType": "S"}],
+        KeySchema=[
+            {"AttributeName": "offerId", "KeyType": "HASH"}
+        ],
+        AttributeDefinitions=[
+            {"AttributeName": "offerId", "AttributeType": "S"}
+        ],
         BillingMode="PAY_PER_REQUEST",
     )
+
     dynamodb.create_table(
         TableName="seats",
         KeySchema=[
@@ -127,6 +137,7 @@ def _create_tables(monkeypatch):
             "timezone": "Asia/Kolkata",
         }
     )
+
     return slots_table, waitlist_table
 
 
@@ -136,27 +147,48 @@ def _configure_handler(monkeypatch):
         "identity",
         lambda event, _role: SimpleNamespace(user_id=event["patient_id"]),
     )
-    monkeypatch.setattr(handler, "path_param", lambda event, _name: event["slot_id"])
+    monkeypatch.setattr(
+        handler,
+        "path_param",
+        lambda event, _name: event["slot_id"],
+    )
     monkeypatch.setattr(handler.db, "transaction", fake_transaction)
     monkeypatch.setattr(
         handler.profiles,
         "require_patient",
         lambda _cursor, user_id: {"patient_id": user_id},
     )
-    monkeypatch.setattr(handler.events, "publish", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(handler.logs, "metric", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(handler.logs, "info", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        handler.events,
+        "publish",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        handler.logs,
+        "metric",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        handler.logs,
+        "info",
+        lambda *_args, **_kwargs: None,
+    )
 
 
 def _event(patient_id):
-    return {"patient_id": patient_id, "slot_id": SLOT_ID}
+    return {
+        "patient_id": patient_id,
+        "slot_id": SLOT_ID,
+    }
 
 
 @mock_aws
 def test_simultaneous_duplicate_joins_create_only_one_entry(monkeypatch):
     """Two concurrent requests by one patient cannot create duplicate entries."""
+
     _, table = _create_tables(monkeypatch)
     _configure_handler(monkeypatch)
+
     barrier = Barrier(2)
 
     def join():
@@ -164,9 +196,14 @@ def test_simultaneous_duplicate_joins_create_only_one_entry(monkeypatch):
         return handler.join(_event("patient-1"))
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        futures = [pool.submit(join) for _ in range(2)]
+        futures = [
+            pool.submit(join),
+            pool.submit(join),
+        ]
 
-    successes, errors = [], []
+    successes = []
+    errors = []
+
     for future in futures:
         try:
             successes.append(future.result())
@@ -174,10 +211,13 @@ def test_simultaneous_duplicate_joins_create_only_one_entry(monkeypatch):
             errors.append(exc)
 
     entries = table.scan()["Items"]
+
     assert len(successes) == 1
     assert successes[0][0] == 201
+
     assert len(errors) == 1
     assert errors[0].status == 409
+
     assert len(entries) == 1
     assert entries[0]["patientId"] == "patient-1"
     assert entries[0]["status"] == "WAITING"
@@ -186,9 +226,14 @@ def test_simultaneous_duplicate_joins_create_only_one_entry(monkeypatch):
 @mock_aws
 def test_concurrent_different_patients_receive_unique_queue_orders(monkeypatch):
     """Concurrent joins by different patients receive unique atomic queue numbers."""
+
     _, table = _create_tables(monkeypatch)
     _configure_handler(monkeypatch)
-    patient_ids = [f"patient-{number}" for number in range(1, 9)]
+
+    patient_ids = [
+        f"patient-{number}"
+        for number in range(1, 9)
+    ]
     barrier = Barrier(len(patient_ids))
 
     def join(patient_id):
@@ -196,14 +241,38 @@ def test_concurrent_different_patients_receive_unique_queue_orders(monkeypatch):
         return handler.join(_event(patient_id))
 
     with ThreadPoolExecutor(max_workers=len(patient_ids)) as pool:
-        futures = [pool.submit(join, patient_id) for patient_id in patient_ids]
-        results = [future.result() for future in futures]
+        futures = [
+            pool.submit(join, patient_id)
+            for patient_id in patient_ids
+        ]
+        results = [
+            future.result()
+            for future in futures
+        ]
 
     entries = table.scan()["Items"]
-    queue_orders = [entry["queueOrder"] for entry in entries]
-    assert all(status_code == 201 for status_code, _body in results)
+    queue_orders = [
+        entry["queueOrder"]
+        for entry in entries
+    ]
+
+    assert all(
+        status_code == 201
+        for status_code, _body in results
+    )
+
     assert len(entries) == len(patient_ids)
     assert len(set(queue_orders)) == len(patient_ids)
-    assert sorted(queue_orders) == list(range(1, len(patient_ids) + 1))
-    assert {entry["patientId"] for entry in entries} == set(patient_ids)
-    assert all(entry["status"] == "WAITING" for entry in entries)
+    assert sorted(queue_orders) == list(
+        range(1, len(patient_ids) + 1)
+    )
+
+    assert {
+        entry["patientId"]
+        for entry in entries
+    } == set(patient_ids)
+
+    assert all(
+        entry["status"] == "WAITING"
+        for entry in entries
+    )
