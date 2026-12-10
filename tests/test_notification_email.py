@@ -9,19 +9,38 @@ from medislot_common import config, db, dispatch, events, slots
 class _Table:
     def __init__(self):
         self.items = set()
+        self.records = {}
 
-    def put_item(self, Item, ConditionExpression):
-        key = Item["dispatchKey"]
-        if key in self.items:
-            from botocore.exceptions import ClientError
+    def update_item(self, Key, UpdateExpression, ConditionExpression=None,
+                    ExpressionAttributeNames=None, ExpressionAttributeValues=None):
+        from botocore.exceptions import ClientError
+        key = Key["dispatchKey"]
+        values = ExpressionAttributeValues or {}
+        record = self.records.get(key)
+        if ConditionExpression and record and record.get("status") != values.get(":failed"):
             raise ClientError(
-                {"Error": {"Code": "ConditionalCheckFailedException", "Message": "already exists"}},
-                "PutItem",
+                {"Error": {"Code": "ConditionalCheckFailedException", "Message": "already claimed"}},
+                "UpdateItem",
             )
-        self.items.add(key)
+        if "ADD attemptCount" in UpdateExpression:
+            record = record or {"retryCount": 0, "attemptCount": 0}
+            record.update({
+                "entityId": values[":entity"], "eventType": values[":event"],
+                "recipient": values[":recipient"], "status": values[":in_progress"],
+                "lastAttemptAt": values[":now"],
+            })
+            record["attemptCount"] += 1
+            self.items.add(key)
+        elif "ADD retryCount" in UpdateExpression:
+            record = record or {"retryCount": 0, "attemptCount": 0}
+            record.update({"status": values[":failed"], "lastError": values[":error"]})
+            record["retryCount"] += 1
+        elif "REMOVE lastError" in UpdateExpression:
+            record.update({"status": values[":sent"], "sentAt": values[":now"]})
+            record.pop("lastError", None)
+        self.records[key] = record
 
-    def delete_item(self, Key):
-        self.items.discard(Key["dispatchKey"])
+
 
 
 class _Cursor:
@@ -68,6 +87,12 @@ def test_dispatch_sends_sns_and_ses_once_each(monkeypatch):
     assert len(ses.calls) == 1
     assert ses.calls[0]["Destination"]["ToAddresses"] == ["patient@example.com"]
     assert ses.calls[0]["Source"] == "verified@example.com"
+    assert "Html" in ses.calls[0]["Message"]["Body"]
+    assert "MediSlot" in ses.calls[0]["Message"]["Body"]["Html"]["Data"]
+    assert table.records["appointment-1#booked#patient"]["status"] == "SENT"
+    assert table.records["appointment-1#booked#patient"]["retryCount"] == 0
+    assert table.records["appointment-1#booked#patient"]["attemptCount"] == 1
+    assert table.records["appointment-1#booked#patient#email"]["status"] == "SENT"
     assert "appointment-1#booked#patient#email" in table.items
 
 
