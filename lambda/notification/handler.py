@@ -25,6 +25,18 @@ def _money(value):
         return ""
 
 
+def _refund(data):
+    if data.get("refundAmount") is None:
+        return None
+    percent = data.get("refundPercent")
+    return f"{_money(data.get('refundAmount'))} ({percent}%)" if percent is not None else _money(data.get("refundAmount"))
+
+
+def _details(*pairs):
+    """(label, value) rows for the email's details table; empty values are dropped later."""
+    return [(label, value) for label, value in pairs]
+
+
 def _when(data):
     return f"{data.get('localStart')} ({data.get('timezone')})"
 
@@ -36,13 +48,22 @@ def _appointment_line(data):
 def booked(data):
     entity = data["appointmentId"]
     via = " (from the waitlist)" if data.get("viaWaitlist") else ""
+    source = "Waitlist offer" if data.get("viaWaitlist") else "Direct booking"
     return [
         ("patient", data.get("patientUserId"), dispatch.key(entity, "booked", "patient"),
          "Appointment confirmed",
-         f"Your appointment is confirmed{via}: {_appointment_line(data)}. Fee {_money(data.get('fee'))}."),
+         f"Your appointment is confirmed{via}: {_appointment_line(data)}. Fee {_money(data.get('fee'))}.",
+         _details(("Status", "Confirmed"), ("Doctor", f"Dr. {data.get('doctorName')}"),
+                  ("Consultation", data.get("consultationType")), ("Date and time", _when(data)),
+                  ("Fee", _money(data.get("fee"))), ("Booked via", source),
+                  ("Appointment ID", entity))),
         ("doctor", data.get("doctorUserId"), dispatch.key(entity, "booked", "doctor"),
          "New appointment",
-         f"{data.get('patientName')} booked {data.get('consultationType')} on {_when(data)}{via}."),
+         f"{data.get('patientName')} booked {data.get('consultationType')} on {_when(data)}{via}.",
+         _details(("Status", "Confirmed"), ("Patient", data.get("patientName")),
+                  ("Consultation", data.get("consultationType")), ("Date and time", _when(data)),
+                  ("Fee", _money(data.get("fee"))), ("Booked via", source),
+                  ("Appointment ID", entity))),
     ], entity, "booked"
 
 
@@ -53,33 +74,55 @@ def rescheduled(data):
     return [
         ("patient", data.get("patientUserId"), dispatch.key(entity, f"rescheduled-{number}", "patient"),
          "Appointment rescheduled",
-         f"Your appointment is moved to {_when(data)} with Dr. {data.get('doctorName')}.{before}"),
+         f"Your appointment is moved to {_when(data)} with Dr. {data.get('doctorName')}.{before}",
+         _details(("Status", "Rescheduled"), ("Doctor", f"Dr. {data.get('doctorName')}"),
+                  ("Consultation", data.get("consultationType")), ("New date and time", _when(data)),
+                  ("Previous date and time", data.get("previousLocalStart")),
+                  ("Appointment ID", entity))),
         ("doctor", data.get("doctorUserId"), dispatch.key(entity, f"rescheduled-{number}", "doctor"),
          "Appointment rescheduled",
-         f"{data.get('patientName')} moved their {data.get('consultationType')} to {_when(data)}.{before}"),
+         f"{data.get('patientName')} moved their {data.get('consultationType')} to {_when(data)}.{before}",
+         _details(("Status", "Rescheduled"), ("Patient", data.get("patientName")),
+                  ("Consultation", data.get("consultationType")), ("New date and time", _when(data)),
+                  ("Previous date and time", data.get("previousLocalStart")),
+                  ("Appointment ID", entity))),
     ], entity, "rescheduled"
 
 
 def cancelled(data):
     entity = data["appointmentId"]
     refund = f" Refund: {_money(data.get('refundAmount'))} ({data.get('refundPercent')}%)."
+    by_doctor = data.get("cancelledBy") == "doctor"
+    common = (("Status", "Cancelled"), ("Consultation", data.get("consultationType")),
+              ("Date and time", _when(data)), ("Cancelled by", "Doctor" if by_doctor else "Patient"))
     messages = []
-    if data.get("cancelledBy") == "doctor":
+    if by_doctor:
         reason = f" Reason: {data['reason']}." if data.get("reason") else ""
         messages.append(("patient", data.get("patientUserId"), dispatch.key(entity, "cancelled", "patient"),
                          "Appointment cancelled by the doctor",
-                         f"Dr. {data.get('doctorName')} cancelled your {_appointment_line(data)}.{reason}{refund}"))
+                         f"Dr. {data.get('doctorName')} cancelled your {data.get('consultationType')} appointment "
+                         f"on {_when(data)}.{reason}{refund}",
+                         _details(*common, ("Doctor", f"Dr. {data.get('doctorName')}"),
+                                  ("Reason", data.get("reason")), ("Refund", _refund(data)),
+                                  ("Appointment ID", entity))))
         messages.append(("doctor", data.get("doctorUserId"), dispatch.key(entity, "cancelled", "doctor"),
                          "Appointment cancellation recorded",
                          f"You cancelled {data.get('patientName')}'s {data.get('consultationType')} appointment "
-                         f"on {_when(data)}.{refund}"))
+                         f"on {_when(data)}.{refund}",
+                         _details(*common, ("Patient", data.get("patientName")),
+                                  ("Reason", data.get("reason")), ("Refund", _refund(data)),
+                                  ("Appointment ID", entity))))
     else:
         messages.append(("patient", data.get("patientUserId"), dispatch.key(entity, "cancelled", "patient"),
                          "Appointment cancelled",
-                         f"You cancelled {_appointment_line(data)}.{refund}"))
+                         f"You cancelled {_appointment_line(data)}.{refund}",
+                         _details(*common, ("Doctor", f"Dr. {data.get('doctorName')}"),
+                                  ("Refund", _refund(data)), ("Appointment ID", entity))))
         messages.append(("doctor", data.get("doctorUserId"), dispatch.key(entity, "cancelled", "doctor"),
                          "Appointment cancelled by the patient",
-                         f"{data.get('patientName')} cancelled {data.get('consultationType')} on {_when(data)}."))
+                         f"{data.get('patientName')} cancelled {data.get('consultationType')} on {_when(data)}.",
+                         _details(*common, ("Patient", data.get("patientName")),
+                                  ("Appointment ID", entity))))
     return messages, entity, "cancelled"
 
 
@@ -105,7 +148,10 @@ def offer_issued(data):
     return [("patient", user_id, dispatch.key(data["offerId"], "offer-issued", "patient"),
              "A seat is held for you",
              f"A seat opened with Dr. {doctor} on {when}. It is held for you for {minutes} minutes "
-             f"(until {data.get('expiresAtUtc')}). Accept the offer on your waitlists page to book it.")], \
+             f"(until {data.get('expiresAtUtc')}). Accept the offer on your waitlists page to book it.",
+             _details(("Status", "Seat held for you"), ("Doctor", f"Dr. {doctor}"), ("Date and time", when),
+                      ("Held for", f"{minutes} minutes"), ("Offer expires (UTC)", data.get("expiresAtUtc")),
+                      ("Next step", "Accept the offer on your waitlists page")))], \
         data["offerId"], "offer-issued"
 
 
@@ -114,7 +160,10 @@ def offer_expired(data):
     return [("patient", user_id, dispatch.key(data["offerId"], "offer-expired", "patient"),
              "Your waitlist offer expired",
              f"The seat held for you with Dr. {doctor} on {when} was not accepted in time and has gone "
-             f"to the next patient in line.")], data["offerId"], "offer-expired"
+             f"to the next patient in line.",
+             _details(("Status", "Offer expired"), ("Doctor", f"Dr. {doctor}"), ("Date and time", when),
+                      ("What happens now", "The seat went to the next patient in line")))], \
+        data["offerId"], "offer-expired"
 
 
 def blackout_created(data):
@@ -124,6 +173,7 @@ def blackout_created(data):
     messages = []
     for appointment in retained:
         appointment_id = appointment["appointmentId"]
+        when = f"{appointment.get('localStart')} ({appointment.get('timezone')})"
         messages.append((
             "patient", appointment.get("patientUserId"),
             dispatch.key(appointment_id, "blackout-kept", "patient"),
@@ -132,6 +182,9 @@ def blackout_created(data):
             f"{appointment.get('localStart')} ({appointment.get('timezone')}) remains confirmed. "
             f"The doctor has marked {blackout_date} as unavailable, but your existing booking is being kept."
             f"{reason}",
+            _details(("Status", "Still confirmed"), ("Doctor", f"Dr. {appointment.get('doctorName')}"),
+                     ("Date and time", when), ("Doctor unavailable on", blackout_date),
+                     ("Reason", data.get("reason")), ("Appointment ID", appointment_id)),
         ))
     messages.append((
         "doctor", data.get("doctorUserId"),
@@ -140,6 +193,8 @@ def blackout_created(data):
         f"Your blackout for {blackout_date} has been saved. "
         f"{len(retained)} existing confirmed appointment(s) were kept and their slots are closed to new bookings."
         f"{reason}",
+        _details(("Status", "Blackout saved"), ("Blackout date", blackout_date),
+                 ("Reason", data.get("reason")), ("Confirmed appointments kept", len(retained))),
     ))
     return messages, data.get("blackoutId", blackout_date), "blackout-created"
 
@@ -162,11 +217,16 @@ def completed(data):
             f"{data.get('patientName')}'s {data.get('consultationType')} appointment "
             f"on {_when(data)} has been marked as completed."
         )
+    common = (("Status", "Completed"), ("Consultation", data.get("consultationType")),
+              ("Date and time", _when(data)), ("Marked by", marked_by.capitalize()),
+              ("Appointment ID", entity))
     return [
         ("patient", data.get("patientUserId"), dispatch.key(entity, "completed", "patient"),
-         "Appointment completed", patient_text),
+         "Appointment completed", patient_text,
+         _details(common[0], ("Doctor", f"Dr. {data.get('doctorName')}"), *common[1:])),
         ("doctor", data.get("doctorUserId"), dispatch.key(entity, "completed", "doctor"),
-         "Appointment marked completed", doctor_text),
+         "Appointment marked completed", doctor_text,
+         _details(common[0], ("Patient", data.get("patientName")), *common[1:])),
     ], entity, "completed"
 
 
@@ -194,11 +254,17 @@ def no_show(data):
             f"You marked {data.get('patientName')}'s {data.get('consultationType')} appointment "
             f"on {_when(data)} as NO-SHOW. No refund applies."
         )
+    common = (("Status", "No-show"), ("Consultation", data.get("consultationType")),
+              ("Date and time", _when(data)),
+              ("Marked by", "System (30 minutes after the end time)" if marked_by == "system" else "Doctor"),
+              ("Refund", "Not applicable"), ("Appointment ID", entity))
     return [
         ("patient", data.get("patientUserId"), dispatch.key(entity, "no-show", "patient"),
-         "Appointment marked as no-show", patient_text),
+         "Appointment marked as no-show", patient_text,
+         _details(common[0], ("Doctor", f"Dr. {data.get('doctorName')}"), *common[1:])),
         ("doctor", data.get("doctorUserId"), dispatch.key(entity, "no-show", "doctor"),
-         "Appointment marked as no-show", doctor_text),
+         "Appointment marked as no-show", doctor_text,
+         _details(common[0], ("Patient", data.get("patientName")), *common[1:])),
     ], entity, "no-show"
 
 
@@ -226,8 +292,8 @@ def lambda_handler(event, context):
         return {"sent": 0}
     messages, entity, label = builder(detail.get("data") or {})
     sent = 0
-    for recipient, user_id, dispatch_key, subject, text in messages:
-        if dispatch.send(dispatch_key, entity, event_type, recipient, user_id, subject, text):
+    for recipient, user_id, dispatch_key, subject, text, details in messages:
+        if dispatch.send(dispatch_key, entity, event_type, recipient, user_id, subject, text, details):
             sent += 1
     logs.info("notifications handled", eventType=event_type, entity=entity, what=label, recipients=len(messages), sent=sent)
     return {"sent": sent}

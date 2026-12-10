@@ -32,6 +32,14 @@ def _text(row, hours):
             f"hours, on {data['localStart']} ({data['timezone']}).")
 
 
+def _details(row, hours):
+    data = appointments.event_detail(row)
+    return [("Status", "Upcoming reminder"), ("Doctor", f"Dr. {data['doctorName']}"),
+            ("Consultation", data["consultationType"]),
+            ("Date and time", f"{data['localStart']} ({data['timezone']})"),
+            ("Reminder", f"{hours} hours before the appointment"), ("Appointment ID", row["appointment_id"])]
+
+
 def remind(row, hours, now, sweep=False, grace=None):
     """Send one reminder if it is due. Returns True if it was sent now."""
     start = appointments.aware(row["slot_start_utc"])
@@ -49,7 +57,7 @@ def remind(row, hours, now, sweep=False, grace=None):
     return dispatch.send(
         dispatch.key(row["appointment_id"], f"reminder-{hours}h", "patient"), row["appointment_id"],
         f"Reminder{hours}h", "patient", row["patient_user_id"], f"Appointment reminder: {hours} hours to go",
-        _text(row, hours))
+        _text(row, hours), _details(row, hours))
 
 
 def sweep(now):

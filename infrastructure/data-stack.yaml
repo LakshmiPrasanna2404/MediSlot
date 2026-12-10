@@ -404,7 +404,11 @@ Resources:
         - Key: Environment
           Value: !Ref Environment
 
-  # dispatchKey = <appointmentId>#<interval or event>#<recipient>. No TTL.
+  # The only notification table (there is no separate "notification-dispatch" table).
+  # dispatchKey = <appointmentId>#<interval or event>#<recipient>; the email item adds "#email". No TTL.
+  # DynamoDB only declares key attributes; every item also holds:
+  #   channel (SNS | EMAIL), status (IN_PROGRESS | FAILED | SENT), entityId, eventType, recipient,
+  #   attemptCount (all attempts), retryCount (failed attempts), createdAt, lastAttemptAt, sentAt, lastError.
   DispatchLogTable:
     Type: AWS::DynamoDB::Table
     DeletionPolicy: Retain
