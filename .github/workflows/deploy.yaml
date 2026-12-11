@@ -45,7 +45,7 @@ concurrency:
 env:
   AWS_REGION: ${{ vars.AWS_REGION }}
   ENVIRONMENT: ${{ inputs.environment || 'dev' }}
-  SES_FROM_EMAIL: ${{ vars.SES_FROM_EMAIL }}
+  NOTIFICATION_EMAIL: ${{ vars.NOTIFICATION_EMAIL }}
 
 jobs:
   # ---------------------------------------------------------------- checks
@@ -240,7 +240,6 @@ jobs:
           --param "OfferExpiryCodeS3Key=$(jq -r '.functions["offer-expiry"]' build/manifest.json)"
           --param "ReminderCodeS3Key=$(jq -r '.functions.reminder' build/manifest.json)"
           --param "NoShowCodeS3Key=$(jq -r '.functions["no-show"]' build/manifest.json)"
-          --param "SesFromEmail=$SES_FROM_EMAIL"
 
   deploy-events:
     name: Deploy Event Bus
@@ -262,6 +261,7 @@ jobs:
           python scripts/cfn_deploy.py --stack "medislot-${ENVIRONMENT}-events"
           --template infrastructure/events-stack.yaml --bucket "$ARTIFACT_BUCKET" --role-arn "$EXECUTION_ROLE"
           --param "Environment=${ENVIRONMENT}"
+          --param "NotificationEmail=$NOTIFICATION_EMAIL"
 
   deploy-app:
     name: Deploy Doctor and Patient Lambdas
@@ -306,7 +306,6 @@ jobs:
           --param "WaitlistCodeS3Key=$(jq -r '.functions.waitlist' build/manifest.json)"
           --param "WaitlistProcessorCodeS3Key=$(jq -r '.functions["waitlist-processor"]' build/manifest.json)"
           --param "NotificationCodeS3Key=$(jq -r '.functions.notification' build/manifest.json)"
-          --param "SesFromEmail=$SES_FROM_EMAIL"
 
   migrate-db:
     name: Database Migrations
