@@ -1,15 +1,14 @@
 """Notification Lambda (architecture box 8: events and notifications).
 
 The EventBridge rule sends every MediSlot domain event here. Supported events
-produce patient/doctor notifications; each recipient is delivered to the existing
-SNS topic and to the registered email address through SES. The dispatch helper
-uses independent idempotency keys for SNS and email so partial failures retry
-only the channel that did not succeed.
+produce patient/doctor notifications; each is published once to the recipient's
+SNS topic as structured text (summary plus a Details block). The dispatch helper
+records attemptCount and retryCount in the dispatch-log table.
 
 AppointmentBooked, AppointmentRescheduled, AppointmentCancelled,
 WaitlistOfferIssued, WaitlistOfferExpired and DoctorBlackoutCreated are handled
 here. The 24 h and 2 h reminders are handled by the Reminder job, which uses
-the same SNS + SES dispatcher.
+the same SNS dispatcher.
 """
 
 from datetime import UTC, datetime
@@ -33,8 +32,8 @@ def _refund(data):
 
 
 def _details(*pairs):
-    """(label, value) rows for the email's details table; empty values are dropped later."""
-    return [(label, value) for label, value in pairs]
+    """(label, value) rows for the Details block; empty values are dropped when the message is built."""
+    return list(pairs)
 
 
 def _when(data):

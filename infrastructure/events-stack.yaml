@@ -19,10 +19,9 @@ Parameters:
     Type: String
     Default: ''
     Description: >-
-      Optional e-mail address subscribed to both notification topics, to see the
-      messages arrive. Leave empty to publish to the topics only (messages are
-      verified on the topic; real delivery is out of scope). The address must
-      confirm the subscription e-mail from SNS.
+      E-mail address subscribed to both notification topics (set by the NOTIFICATION_EMAIL
+      repository variable). SNS sends the structured notification text to it. The address
+      must confirm the subscription e-mail from SNS. Leave empty to publish to the topics only.
 
 Conditions:
   HasNotificationEmail: !Not [!Equals [!Ref NotificationEmail, '']]

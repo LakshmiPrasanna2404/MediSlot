@@ -27,12 +27,6 @@ Parameters:
     Type: String
     Description: S3 key of the no-show package (content-addressed, built by scripts/build_lambdas.py)
 
-  SesFromEmail:
-    Type: String
-    MinLength: 5
-    AllowedPattern: '^[^\s@]+@[^\s@]+\.[^\s@]+$'
-    Description: Verified Amazon SES sender email address in us-east-1
-
   LogRetentionDays:
     Type: Number
     Default: 30
@@ -287,7 +281,6 @@ Resources:
           CONFIG_REMINDERS_HOURS: !Ref ReminderHours
           CONFIG_REMINDERS_SWEEP_GRACE_MINUTES: !Ref ReminderSweepGraceMinutes
           CONFIG_NOSHOW_GRACE_MINUTES: !Ref NoShowGraceMinutes
-          SES_FROM_EMAIL: !Ref SesFromEmail
           DISPATCH_LOG_TABLE: !ImportValue
             Fn::Sub: medislot-${Environment}-dispatch-log-table-name
           PATIENT_TOPIC_ARN: !ImportValue

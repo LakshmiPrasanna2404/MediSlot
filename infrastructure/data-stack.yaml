@@ -178,36 +178,6 @@ Resources:
         - Key: Environment
           Value: !Ref Environment
 
-  # LEGACY, kept for one deployment only. The logout deny list, replaced by
-  # ActiveTokensTable above. It stays in the template until the auth and app
-  # stacks stop importing its exports; the follow-up change removes it (see
-  # docs/runbook.md, section 8). Nothing reads or writes it any more.
-  TokenRevocationsTable:
-    Type: AWS::DynamoDB::Table
-    DeletionPolicy: Retain
-    UpdateReplacePolicy: Retain
-    Properties:
-      TableName: !Sub 'medislot-${Environment}-token-revocations'
-      BillingMode: PAY_PER_REQUEST
-      AttributeDefinitions:
-        - AttributeName: jti
-          AttributeType: S
-      KeySchema:
-        - AttributeName: jti
-          KeyType: HASH
-      TimeToLiveSpecification:
-        AttributeName: expiresAt
-        Enabled: true
-      PointInTimeRecoverySpecification:
-        PointInTimeRecoveryEnabled: true
-      SSESpecification:
-        SSEEnabled: true
-      Tags:
-        - Key: Project
-          Value: MediSlot
-        - Key: Environment
-          Value: !Ref Environment
-
   # ---------------------------------------------------------------------------
   # DynamoDB: booking
   # ---------------------------------------------------------------------------
@@ -566,17 +536,6 @@ Outputs:
     Value: !GetAtt ActiveTokensTable.Arn
     Export:
       Name: !Sub 'medislot-${Environment}-active-tokens-table-arn'
-
-  # LEGACY exports of the old deny list; removed with it in the follow-up change.
-  TokenRevocationsTableName:
-    Value: !Ref TokenRevocationsTable
-    Export:
-      Name: !Sub 'medislot-${Environment}-token-revocations-table-name'
-
-  TokenRevocationsTableArn:
-    Value: !GetAtt TokenRevocationsTable.Arn
-    Export:
-      Name: !Sub 'medislot-${Environment}-token-revocations-table-arn'
 
   IdempotencyTableName:
     Value: !Ref IdempotencyTable

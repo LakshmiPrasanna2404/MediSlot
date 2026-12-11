@@ -962,12 +962,6 @@ Resources:
                   - sns:Publish
                 Resource:
                   - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:medislot-${Environment}-*
-              - Sid: SendTransactionalEmail
-                Effect: Allow
-                Action:
-                  - ses:SendEmail
-                Resource:
-                  - !Sub arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/*
 
   # M6 - Offer Expiry job
   OfferExpiryRole:
@@ -1055,12 +1049,6 @@ Resources:
                   - sns:Publish
                 Resource:
                   - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:medislot-${Environment}-*
-              - Sid: SendTransactionalEmail
-                Effect: Allow
-                Action:
-                  - ses:SendEmail
-                Resource:
-                  - !Sub arn:${AWS::Partition}:ses:${AWS::Region}:${AWS::AccountId}:identity/*
 
   # M6 - No-show job
   NoShowRole:
@@ -1124,25 +1112,6 @@ Resources:
                   - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:medislot-${Environment}-reminder
                   - !Sub arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:medislot-${Environment}-no-show
 
-  # LEGACY: REST API access logs used this account-level role. The HTTP API does
-  # not need it; it is removed in the follow-up change (docs/runbook.md, section 8).
-  ApiGatewayCloudWatchRole:
-    Type: AWS::IAM::Role
-    Properties:
-      RoleName: !Sub medislot-${Environment}-apigateway-logs-role
-      Description: API Gateway pushes access logs to CloudWatch Logs
-      AssumeRolePolicyDocument:
-        Version: '2012-10-17'
-        Statement:
-          - Effect: Allow
-            Principal:
-              Service: apigateway.amazonaws.com
-            Action: sts:AssumeRole
-      ManagedPolicyArns:
-        - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonAPIGatewayPushToCloudWatchLogs
-
-  # The Flask web app on EC2 is a pure API client: it reads its own settings
-  # and its package, and has no database credentials or data-table access.
   DashboardEC2Role:
     Type: AWS::IAM::Role
     Properties:
@@ -1591,10 +1560,6 @@ Outputs:
     Value: !GetAtt SchedulerInvokeRole.Arn
     Export:
       Name: !Sub medislot-${Environment}-scheduler-invoke-role-arn
-  ApiGatewayCloudWatchRoleArn:
-    Value: !GetAtt ApiGatewayCloudWatchRole.Arn
-    Export:
-      Name: !Sub medislot-${Environment}-apigateway-logs-role-arn
   DashboardEC2RoleArn:
     Value: !GetAtt DashboardEC2Role.Arn
     Export:

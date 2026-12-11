@@ -128,24 +128,6 @@ Parameters:
       - 'true'
       - 'false'
 
-  EnableSQSEndpoint:
-    Type: String
-    Description: >-
-      SQS interface endpoint. Not used by the current design: EventBridge rules
-      invoke Lambda directly, with no queue in between. Leave false.
-    Default: 'false'
-    AllowedValues:
-      - 'true'
-      - 'false'
-
-  EnableXRayEndpoint:
-    Type: String
-    Description: X-Ray interface endpoint so VPC-connected Lambdas can send trace segments.
-    Default: 'false'
-    AllowedValues:
-      - 'true'
-      - 'false'
-
   EnableMonitoringEndpoint:
     Type: String
     Description: >-
@@ -162,14 +144,6 @@ Parameters:
       EventBridge Scheduler interface endpoint (Milestone 6). Booking, Cancel, the
       reschedule saga and the Waitlist Lambdas create and delete the one-time
       reminder, no-show and offer-expiry schedules.
-    Default: 'true'
-    AllowedValues:
-      - 'true'
-      - 'false'
-
-  EnableSESEndpoint:
-    Type: String
-    Description: SES API interface endpoint required for private Lambda email delivery (the VPC has no NAT gateway).
     Default: 'true'
     AllowedValues:
       - 'true'
@@ -204,14 +178,6 @@ Conditions:
     - !Ref EnableStepFunctionsEndpoint
     - 'true'
 
-  CreateSQSEndpoint: !Equals
-    - !Ref EnableSQSEndpoint
-    - 'true'
-
-  CreateXRayEndpoint: !Equals
-    - !Ref EnableXRayEndpoint
-    - 'true'
-
   CreateMonitoringEndpoint: !Equals
     - !Ref EnableMonitoringEndpoint
     - 'true'
@@ -220,25 +186,15 @@ Conditions:
     - !Ref EnableSchedulerEndpoint
     - 'true'
 
-  CreateSESEndpoint: !Equals
-    - !Ref EnableSESEndpoint
-    - 'true'
-
-  CreateAnyInterfaceEndpointBase: !Or
+  CreateAnyInterfaceEndpoint: !Or
     - !Condition CreateSSMEndpoint
     - !Condition CreateCloudWatchLogsEndpoint
     - !Condition CreateSecretsManagerEndpoint
     - !Condition CreateSNSEndpoint
     - !Condition CreateEventBridgeEndpoint
     - !Condition CreateStepFunctionsEndpoint
-    - !Condition CreateSQSEndpoint
-    - !Condition CreateXRayEndpoint
     - !Condition CreateMonitoringEndpoint
     - !Condition CreateSchedulerEndpoint
-
-  CreateAnyInterfaceEndpoint: !Or
-    - !Condition CreateAnyInterfaceEndpointBase
-    - !Condition CreateSESEndpoint
 
 Resources:
 
@@ -723,28 +679,6 @@ Resources:
         - Key: Environment
           Value: !Ref Environment
 
-  SESInterfaceEndpoint:
-    Type: AWS::EC2::VPCEndpoint
-    Condition: CreateSESEndpoint
-    Properties:
-      VpcId: !Ref MediSlotVPC
-      VpcEndpointType: Interface
-      ServiceName: !Sub com.amazonaws.${AWS::Region}.email
-      PrivateDnsEnabled: true
-      SubnetIds: !If
-        - SingleAZEndpoints
-        - [!Ref PrivateLambdaSubnetAZ1]
-        - [!Ref PrivateLambdaSubnetAZ1, !Ref PrivateLambdaSubnetAZ2]
-      SecurityGroupIds:
-        - !Ref VPCEndpointSecurityGroup
-      Tags:
-        - Key: Name
-          Value: !Sub medislot-${Environment}-ses-endpoint
-        - Key: Project
-          Value: medislot
-        - Key: Environment
-          Value: !Ref Environment
-
   SNSInterfaceEndpoint:
     Type: AWS::EC2::VPCEndpoint
     Condition: CreateSNSEndpoint
@@ -806,50 +740,6 @@ Resources:
       Tags:
         - Key: Name
           Value: !Sub medislot-${Environment}-states-endpoint
-        - Key: Project
-          Value: medislot
-        - Key: Environment
-          Value: !Ref Environment
-
-  SQSInterfaceEndpoint:
-    Type: AWS::EC2::VPCEndpoint
-    Condition: CreateSQSEndpoint
-    Properties:
-      VpcId: !Ref MediSlotVPC
-      VpcEndpointType: Interface
-      ServiceName: !Sub com.amazonaws.${AWS::Region}.sqs
-      PrivateDnsEnabled: true
-      SubnetIds: !If
-        - SingleAZEndpoints
-        - [!Ref PrivateLambdaSubnetAZ1]
-        - [!Ref PrivateLambdaSubnetAZ1, !Ref PrivateLambdaSubnetAZ2]
-      SecurityGroupIds:
-        - !Ref VPCEndpointSecurityGroup
-      Tags:
-        - Key: Name
-          Value: !Sub medislot-${Environment}-sqs-endpoint
-        - Key: Project
-          Value: medislot
-        - Key: Environment
-          Value: !Ref Environment
-
-  XRayInterfaceEndpoint:
-    Type: AWS::EC2::VPCEndpoint
-    Condition: CreateXRayEndpoint
-    Properties:
-      VpcId: !Ref MediSlotVPC
-      VpcEndpointType: Interface
-      ServiceName: !Sub com.amazonaws.${AWS::Region}.xray
-      PrivateDnsEnabled: true
-      SubnetIds: !If
-        - SingleAZEndpoints
-        - [!Ref PrivateLambdaSubnetAZ1]
-        - [!Ref PrivateLambdaSubnetAZ1, !Ref PrivateLambdaSubnetAZ2]
-      SecurityGroupIds:
-        - !Ref VPCEndpointSecurityGroup
-      Tags:
-        - Key: Name
-          Value: !Sub medislot-${Environment}-xray-endpoint
         - Key: Project
           Value: medislot
         - Key: Environment
