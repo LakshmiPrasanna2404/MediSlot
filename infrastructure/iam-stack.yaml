@@ -145,6 +145,7 @@ Resources:
                 Effect: Allow
                 Action:
                   - sns:CreateTopic
+                  - sns:TagResource
                 Resource: '*'
                 Condition:
                   StringEquals:
@@ -977,6 +978,7 @@ Resources:
                 Effect: Allow
                 Action:
                   - sns:CreateTopic
+                  - sns:TagResource
                 Resource: '*'
                 Condition:
                   StringEquals:
@@ -1076,6 +1078,7 @@ Resources:
                 Effect: Allow
                 Action:
                   - sns:CreateTopic
+                  - sns:TagResource
                 Resource: '*'
                 Condition:
                   StringEquals:
