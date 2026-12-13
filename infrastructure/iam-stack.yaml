@@ -1428,6 +1428,33 @@ Resources:
                   - sns:Get*
                   - sns:List*
                 Resource: !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:medislot-${Environment}-*
+              # Customer-managed KMS key used to encrypt the admin SNS topic.
+              # CreateKey and alias management require wildcard resources; key
+              # administration and tagging are restricted to this account/region.
+              - Sid: KmsCustomerManagedKeyCreate
+                Effect: Allow
+                Action:
+                  - kms:CreateKey
+                  - kms:CreateAlias
+                  - kms:DeleteAlias
+                  - kms:UpdateAlias
+                  - kms:ListAliases
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    aws:RequestedRegion: !Ref AWS::Region
+              - Sid: KmsCustomerManagedKeyManagement
+                Effect: Allow
+                Action:
+                  - kms:DescribeKey
+                  - kms:GetKeyPolicy
+                  - kms:PutKeyPolicy
+                  - kms:EnableKeyRotation
+                  - kms:TagResource
+                  - kms:UntagResource
+                  - kms:ScheduleKeyDeletion
+                  - kms:CancelKeyDeletion
+                Resource: !Sub arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*
               - Sid: Dashboards
                 Effect: Allow
                 Action:
