@@ -49,6 +49,20 @@ class _Client:
         self.calls = []
         self.fail = fail
 
+    def create_topic(self, **kwargs):
+        self.topic_args = kwargs
+        return {"TopicArn": "arn:aws:sns:us-east-1:123456789012:medislot-dev-user-user-1"}
+
+    def list_subscriptions_by_topic(self, **kwargs):
+        return {"Subscriptions": []}
+
+    def subscribe(self, **kwargs):
+        self.subscription = kwargs
+        return {"SubscriptionArn": "pending confirmation"}
+
+    def unsubscribe(self, **kwargs):
+        self.unsubscribed = kwargs
+
     def publish(self, **kwargs):
         if self.fail:
             raise RuntimeError("sns down")
@@ -56,11 +70,12 @@ class _Client:
 
 
 def _setup(monkeypatch, sns=None):
-    monkeypatch.setenv("PATIENT_TOPIC_ARN", "arn:aws:sns:us-east-1:123456789012:patient-topic")
     table = _Table()
     sns = sns or _Client()
     monkeypatch.setattr(config, "table", lambda _name: table)
     monkeypatch.setattr(config, "client", lambda _service: sns)
+    monkeypatch.setattr(config, "environment", lambda: "dev")
+    monkeypatch.setattr(db, "fetch_one", lambda _sql, _params: {"email": "patient@example.com"})
     return table, sns
 
 
@@ -74,7 +89,9 @@ def test_dispatch_publishes_once_and_records_attempts(monkeypatch):
     assert dispatch.send(*_ARGS) is True
     assert dispatch.send(*_ARGS) is False
     assert len(sns.calls) == 1
+    assert sns.calls[0]["TopicArn"].endswith("medislot-dev-user-user-1")
     assert sns.calls[0]["Subject"] == "Appointment confirmed"
+    assert sns.subscription["Endpoint"] == "patient@example.com"
     assert sns.calls[0]["MessageAttributes"]["recipientUserId"]["StringValue"] == "user-1"
     record = table.records[_KEY]
     assert (record["status"], record["attemptCount"], record["retryCount"]) == ("SENT", 1, 0)

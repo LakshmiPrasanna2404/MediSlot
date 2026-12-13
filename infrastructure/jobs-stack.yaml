@@ -283,10 +283,6 @@ Resources:
           CONFIG_NOSHOW_GRACE_MINUTES: !Ref NoShowGraceMinutes
           DISPATCH_LOG_TABLE: !ImportValue
             Fn::Sub: medislot-${Environment}-dispatch-log-table-name
-          PATIENT_TOPIC_ARN: !ImportValue
-            Fn::Sub: medislot-${Environment}-patient-notifications-topic-arn
-          DOCTOR_TOPIC_ARN: !ImportValue
-            Fn::Sub: medislot-${Environment}-doctor-notifications-topic-arn
           DB_HOST: !ImportValue
             Fn::Sub: medislot-${Environment}-db-endpoint
           DB_PORT: !ImportValue

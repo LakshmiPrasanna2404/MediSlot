@@ -141,6 +141,23 @@ Resources:
                   - dynamodb:DeleteItem
                 Resource:
                   - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/medislot-${Environment}-active-tokens
+              - Sid: CreatePerUserTopics
+                Effect: Allow
+                Action:
+                  - sns:CreateTopic
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    aws:RequestTag/Project: MediSlot
+                    aws:RequestTag/Environment: !Ref Environment
+              - Sid: ManagePerUserSubscriptions
+                Effect: Allow
+                Action:
+                  - sns:Subscribe
+                  - sns:Unsubscribe
+                  - sns:ListSubscriptionsByTopic
+                Resource:
+                  - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:medislot-${Environment}-user-*
 
   # M3 - Doctor Profile Lambda
   DoctorProfileRole:
@@ -956,12 +973,24 @@ Resources:
                   - dynamodb:DeleteItem
                 Resource:
                   - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/medislot-${Environment}-dispatch-log
-              - Sid: Publish
+              - Sid: CreatePerUserTopics
                 Effect: Allow
                 Action:
+                  - sns:CreateTopic
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    aws:RequestTag/Project: MediSlot
+                    aws:RequestTag/Environment: !Ref Environment
+              - Sid: ManagePerUserSubscriptions
+                Effect: Allow
+                Action:
+                  - sns:Subscribe
+                  - sns:Unsubscribe
+                  - sns:ListSubscriptionsByTopic
                   - sns:Publish
                 Resource:
-                  - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:medislot-${Environment}-*
+                  - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:medislot-${Environment}-user-*
 
   # M6 - Offer Expiry job
   OfferExpiryRole:
@@ -1043,12 +1072,24 @@ Resources:
                   - dynamodb:DeleteItem
                 Resource:
                   - !Sub arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/medislot-${Environment}-dispatch-log
-              - Sid: Publish
+              - Sid: CreatePerUserTopics
                 Effect: Allow
                 Action:
+                  - sns:CreateTopic
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    aws:RequestTag/Project: MediSlot
+                    aws:RequestTag/Environment: !Ref Environment
+              - Sid: ManagePerUserSubscriptions
+                Effect: Allow
+                Action:
+                  - sns:Subscribe
+                  - sns:Unsubscribe
+                  - sns:ListSubscriptionsByTopic
                   - sns:Publish
                 Resource:
-                  - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:medislot-${Environment}-*
+                  - !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:medislot-${Environment}-user-*
 
   # M6 - No-show job
   NoShowRole:

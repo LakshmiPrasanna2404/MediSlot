@@ -17,7 +17,7 @@ refund ledger, doctor slot cancel with the slot-cancel workflow), and now the re
   (`SlotSeatFreed`) is held under the same optimistic version check as booking and offered to the first patient in
   line for the hold time; an expired offer passes the seat on.
 - **Notifications** (`lambda/notification`, `lambda/reminder`): every event on the bus goes to one Lambda that
-  publishes a structured message to the patient or doctor SNS topic once (one dispatch-log item per notification
+  publishes a structured message to the individual recipient SNS topic once (one dispatch-log item per notification
   tracks `attemptCount` and `retryCount`); reminders go out 24 h and 2 h before.
 - **No-show** (`lambda/no_show`): a CONFIRMED appointment 30 minutes after its slot end becomes NO_SHOW.
 - Offer expiry, reminders and no-show run from one-time EventBridge Scheduler schedules made at run time, with a

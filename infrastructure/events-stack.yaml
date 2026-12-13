@@ -4,8 +4,8 @@ Description: >-
   MediSlot event bus and notification topics. The custom EventBridge bus that
   Booking, Cancel, Outcome, Slot Cancel, the reschedule saga and the waitlist
   publish their domain events to (the rules that read it are in the app stack),
-  and the two SNS topics the Notification and Reminder Lambdas publish to, one
-  per recipient type.
+  and the legacy role-level SNS topics. Notification delivery uses a separate
+  SNS topic per registered user so messages are private to that user.
 
 Parameters:
   Environment:
@@ -14,17 +14,6 @@ Parameters:
       - dev
       - prod
     Description: Deployment environment
-
-  NotificationEmail:
-    Type: String
-    Default: ''
-    Description: >-
-      E-mail address subscribed to both notification topics (set by the NOTIFICATION_EMAIL
-      repository variable). SNS sends the structured notification text to it. The address
-      must confirm the subscription e-mail from SNS. Leave empty to publish to the topics only.
-
-Conditions:
-  HasNotificationEmail: !Not [!Equals [!Ref NotificationEmail, '']]
 
 Resources:
   # Every MediSlot domain event: source "medislot", detail-type = event type,
@@ -65,22 +54,6 @@ Resources:
           Value: MediSlot
         - Key: Environment
           Value: !Ref Environment
-
-  PatientNotificationsEmail:
-    Type: AWS::SNS::Subscription
-    Condition: HasNotificationEmail
-    Properties:
-      TopicArn: !Ref PatientNotificationsTopic
-      Protocol: email
-      Endpoint: !Ref NotificationEmail
-
-  DoctorNotificationsEmail:
-    Type: AWS::SNS::Subscription
-    Condition: HasNotificationEmail
-    Properties:
-      TopicArn: !Ref DoctorNotificationsTopic
-      Protocol: email
-      Endpoint: !Ref NotificationEmail
 
 Outputs:
   EventBusName:

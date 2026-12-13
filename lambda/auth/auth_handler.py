@@ -36,7 +36,7 @@ import bcrypt
 import pymysql
 from botocore.exceptions import ClientError
 
-from medislot_common import active_tokens, config, db, logs, profiles, tokens
+from medislot_common import active_tokens, config, db, dispatch, logs, profiles, tokens
 from medislot_common.http import APIError, api_handler, identity, parse_body
 from medislot_common.validation import email as valid_email
 from medislot_common.validation import reject_unknown, text
@@ -201,6 +201,17 @@ def register(event, role):
         if "uq_users_email" in message:
             raise APIError(409, "This email is already registered. Each email can have only one account.") from None
         raise
+    # Provision the user's private SNS email subscription immediately after the
+    # database transaction commits. SNS confirmation is sent to this user's email.
+    # Registration remains successful if SNS is temporarily unavailable; the
+    # notification dispatcher retries provisioning lazily when a message is sent.
+    try:
+        dispatch.ensure_user_topic(user_id)
+        logs.info("individual notification subscription provisioned", userId=user_id, role=role)
+    except Exception as exc:
+        logs.warning("individual notification subscription provisioning deferred",
+                     userId=user_id, role=role, error=str(exc)[:500])
+
     logs.metric("Registrations", Role=role)
     logs.info("account registered", userId=user_id, role=role)
     return 201, {
