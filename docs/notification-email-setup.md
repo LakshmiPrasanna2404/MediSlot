@@ -1,40 +1,29 @@
-# MediSlot email notifications (Amazon SES)
+# MediSlot individual email notifications (SNS only)
 
-## What this update enables
+MediSlot sends appointment and reminder emails through Amazon SNS. Each registered user has a dedicated SNS topic named `medislot-{environment}-user-{user_id}`. The notification dispatcher looks up that user's email address in the RDS `users` table and ensures that address is subscribed only to that user's topic.
 
-- Appointment booking: patient and doctor receive email.
-- Patient cancellation: patient and doctor receive email.
-- Doctor cancellation / slot cancellation: affected patient receives email with the cancellation reason and refund details.
-- Rescheduling: patient and doctor receive email after the reschedule saga succeeds.
-- Blackout with **Keep booked appointments**: each affected patient receives confirmation that the existing appointment remains confirmed; the doctor receives a blackout summary.
-- Blackout with **Cancel booked appointments**: the existing slot-cancellation workflow sends cancellation/refund emails to affected patients; the doctor receives the blackout summary.
-- Existing waitlist offer and reminder notifications are also delivered by email.
+## First notification and confirmation
 
-SNS topic publishing remains enabled. SNS and SES have independent dispatch-log keys, so a retry after one channel fails does not duplicate a successful send through the other channel.
+1. When a user registers, MediSlot creates their individual SNS topic and subscribes their registered email address. Existing accounts are provisioned lazily the first time a notification is sent.
+2. SNS sends its standard subscription confirmation email to that address.
+3. The user must open that email and choose **Confirm subscription**.
+4. After confirmation, only notifications published to that user's topic are delivered to that email address.
 
-## Required SES setup in us-east-1
+A user must confirm the subscription before email delivery starts. If a notification is published before confirmation, it is not delivered to the inbox; subsequent notifications are delivered after confirmation.
 
-1. Open Amazon SES in **US East (N. Virginia), us-east-1**.
-2. Create and verify the sender email identity you intend to use (for example, a mailbox you control). Complete the verification message sent by SES.
-3. Request and obtain SES production access in us-east-1. The deployment workflow deliberately stops if `ProductionAccessEnabled` is not `true`; it will not silently deploy an email configuration that can only send to sandbox-verified recipients.
-4. In GitHub, open the MediSlot repository Settings → Secrets and variables → Actions → Variables. Add a repository **variable** named `SES_FROM_EMAIL` and set it to the exact verified sender address from step 2. This is an address, not a password or secret.
-5. Push this project update and run the existing deployment workflow. The workflow passes this value to both the App and Jobs CloudFormation stacks and checks SES production access before deploying the scheduled jobs.
+## Deployment
 
-The network stack now creates an SES API interface VPC endpoint. MediSlot Lambda functions run in private subnets and the existing VPC has no NAT gateway, so the endpoint is required for private SES API access. It is deployed by the existing Network Stack job.
+1. Commit and push the updated project files.
+2. Run the existing GitHub Actions deployment workflow for the intended environment. It deploys the updated Events, IAM, App and Jobs stacks and rebuilds the Lambda packages.
+3. No `NOTIFICATION_EMAIL`, `SES_FROM_EMAIL`, SES identity, SES production access, or manual AWS resource creation is required.
+4. The IAM roles permit topic creation only for MediSlot topics carrying the project and environment tags, and permit subscription/publication only to the per-user topic name prefix.
 
-## End-to-end verification
+## Verification
 
-After the workflow completes successfully, use real test patient and doctor accounts whose email addresses are verified in SES (while the SES account is in sandbox):
+1. Trigger a notification for Patient A. Confirm the SNS subscription email sent to Patient A and click **Confirm subscription**.
+2. Trigger another notification for Patient A and verify it arrives only at Patient A's email.
+3. Trigger a notification for Patient B, confirm Patient B's subscription, and verify it arrives only at Patient B's email.
+4. Repeat for a doctor account.
+5. Check `/aws/lambda/medislot-dev-notification` and `/aws/lambda/medislot-dev-reminder` for `individual SNS email subscription ensured` and `SNS notification published` log entries.
 
-1. **Booking:** book an available slot. Confirm a booking email arrives at both patient and doctor addresses.
-2. **Patient cancellation:** cancel a confirmed appointment. Confirm cancellation emails arrive at the patient and doctor addresses.
-3. **Doctor cancellation:** cancel a booked slot from the doctor dashboard. Confirm the patient receives cancellation and refund details.
-4. **Reschedule:** move a confirmed appointment to another available slot. Confirm both patient and doctor receive the new appointment time.
-5. **Completion:** mark a started appointment COMPLETED from the doctor schedule. Confirm both patient and doctor receive an email.\n6. **No-show:** allow a test appointment to pass its end time plus the configured 30-minute grace period (or mark it NO_SHOW from the doctor schedule). Confirm both patient and doctor receive an email. The automatic job continues to mark still-CONFIRMED appointments NO_SHOW after 30 minutes.\n7. **Blackout / Keep:** create a blackout on a date with confirmed appointments and choose Keep. Confirm each affected patient receives a message that the appointment remains confirmed and the doctor receives the blackout summary.
-8. **Blackout / Cancel:** create a blackout on a date with confirmed appointments and choose Cancel. Confirm patients receive cancellation/refund emails and the doctor receives the blackout summary.
-
-Check `/aws/lambda/medislot-dev-notification` and `/aws/lambda/medislot-dev-reminder` in CloudWatch. Successful sends log `SES email sent`; failures log `SES email delivery failed` with the AWS error. A successful SES API response means SES accepted the message, not that it reached the inbox; also check inbox, spam, bounces and complaints.
-
-## Important limits
-
-This repository update does not verify an SES identity, move an SES account out of the sandbox, or send a live email by itself. Those are account-level SES prerequisites. The automated tests in this update mock the SES/SNS clients; final live-delivery verification must be performed in the deployed AWS account using the end-to-end steps above.
+The old shared patient and doctor SNS topics are retained as legacy resources for stack compatibility, but this code no longer publishes to them and the shared Gmail subscriptions are removed by the Events stack update.
