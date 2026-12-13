@@ -1,13 +1,11 @@
+"""Idempotent SNS dispatch to individual MediSlot users."""
 
-"""Idempotent SNS dispatch to individual patient and doctor topics."""
-
-import hashlib
-import os
+import re
 import time
 
 from botocore.exceptions import ClientError
 
-from . import config, logs
+from . import config, db, logs
 
 LOG_TABLE = "DISPATCH_LOG_TABLE"
 STALE_AFTER_SECONDS = 900
@@ -17,27 +15,90 @@ def key(entity_id, what, recipient):
     return f"{entity_id}#{what}#{recipient}"
 
 
-def _user_topic(recipient, recipient_user_id):
-    """Resolve a deterministic, individual SNS topic for a user."""
-    if recipient not in ("patient", "doctor"):
-        raise ValueError(f"Unsupported notification recipient: {recipient}")
+def _get_user_email(recipient_user_id):
+    """Return the registered email address for a MediSlot user."""
+    row = db.fetch_one(
+        """
+        SELECT email
+        FROM users
+        WHERE user_id = %s
+          AND is_active = 1
+        LIMIT 1
+        """,
+        (recipient_user_id,),
+    )
 
+    email = (row or {}).get("email")
+    if not email or not str(email).strip():
+        raise ValueError(
+            f"No active email address found for user {recipient_user_id}"
+        )
+
+    return str(email).strip().lower()
+
+
+def _topic_name(recipient_user_id):
+    """Build a deterministic topic name without exposing email addresses."""
+    user_id = str(recipient_user_id).strip()
+
+    # SNS topic names permit alphanumeric characters, hyphens and underscores.
+    safe_user_id = re.sub(r"[^A-Za-z0-9_-]", "-", user_id).strip("-_")
+    if not safe_user_id:
+        raise ValueError("Invalid recipient_user_id")
+
+    name = f"medislot-{config.environment()}-user-{safe_user_id}"
+
+    if len(name) > 256:
+        raise ValueError("SNS topic name exceeds the 256-character limit")
+
+    return name
+
+
+def ensure_user_topic(recipient_user_id):
+    """Create/retrieve the user's SNS topic and ensure their email subscription."""
     if not recipient_user_id:
         raise ValueError("recipient_user_id is required")
 
-    prefix = os.environ["USER_TOPIC_NAME_PREFIX"].strip()
-    if not prefix:
-        raise ValueError("USER_TOPIC_NAME_PREFIX cannot be empty")
+    email = _get_user_email(recipient_user_id)
+    sns = config.client("sns")
 
-    # Hash the user ID so topic names contain no personal information.
-    user_hash = hashlib.sha256(
-        str(recipient_user_id).encode("utf-8")
-    ).hexdigest()[:32]
+    response = sns.create_topic(
+        Name=_topic_name(recipient_user_id),
+        Tags=[
+            {"Key": "Project", "Value": "MediSlot"},
+            {"Key": "Environment", "Value": config.environment()},
+        ],
+    )
+    topic_arn = response["TopicArn"]
 
-    topic_name = f"{prefix}-{recipient}-{user_hash}"
+    # Do not create duplicate subscriptions for the same email endpoint.
+    next_token = None
+    while True:
+        args = {"TopicArn": topic_arn}
+        if next_token:
+            args["NextToken"] = next_token
 
-    response = config.client("sns").create_topic(Name=topic_name)
-    return response["TopicArn"]
+        subscriptions = sns.list_subscriptions_by_topic(**args)
+
+        for subscription in subscriptions.get("Subscriptions", []):
+            if (
+                subscription.get("Endpoint", "").strip().lower() == email
+                and subscription.get("Protocol") == "email"
+            ):
+                return topic_arn
+
+        next_token = subscriptions.get("NextToken")
+        if not next_token:
+            break
+
+    sns.subscribe(
+        TopicArn=topic_arn,
+        Protocol="email",
+        Endpoint=email,
+        ReturnSubscriptionArn=True,
+    )
+
+    return topic_arn
 
 
 def _claim(table, dispatch_key, entity_id, event_type, recipient):
@@ -165,11 +226,8 @@ def send(
     details=None,
 ):
     """Publish one notification to the individual user's SNS topic."""
-
     if recipient not in ("patient", "doctor"):
-        raise ValueError(
-            f"Unsupported notification recipient: {recipient}"
-        )
+        raise ValueError(f"Unsupported notification recipient: {recipient}")
 
     if not recipient_user_id:
         raise ValueError("recipient_user_id is required")
@@ -179,14 +237,11 @@ def send(
     if not _claim(
         table, dispatch_key, entity_id, event_type, recipient
     ):
-        logs.info(
-            "notification already sent",
-            dispatchKey=dispatch_key,
-        )
+        logs.info("notification already sent", dispatchKey=dispatch_key)
         return False
 
     try:
-        topic_arn = _user_topic(recipient, recipient_user_id)
+        topic_arn = ensure_user_topic(recipient_user_id)
 
         config.client("sns").publish(
             TopicArn=topic_arn,
