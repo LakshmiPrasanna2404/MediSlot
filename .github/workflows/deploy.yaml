@@ -45,7 +45,6 @@ concurrency:
 env:
   AWS_REGION: ${{ vars.AWS_REGION }}
   ENVIRONMENT: ${{ inputs.environment || 'dev' }}
-  NOTIFICATION_EMAIL: ${{ vars.NOTIFICATION_EMAIL }}
 
 jobs:
   # ---------------------------------------------------------------- checks
@@ -261,7 +260,6 @@ jobs:
           python scripts/cfn_deploy.py --stack "medislot-${ENVIRONMENT}-events"
           --template infrastructure/events-stack.yaml --bucket "$ARTIFACT_BUCKET" --role-arn "$EXECUTION_ROLE"
           --param "Environment=${ENVIRONMENT}"
-          --param "NotificationEmail=$NOTIFICATION_EMAIL"
 
   deploy-app:
     name: Deploy Doctor and Patient Lambdas
