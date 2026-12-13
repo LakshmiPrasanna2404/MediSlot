@@ -45,12 +45,49 @@ Conditions:
   HasAdminEmail: !Not [!Equals [!Ref AdminEmail, '']]
 
 Resources:
+  AdminAlertsKey:
+    Type: AWS::KMS::Key
+    Properties:
+      Description: !Sub Customer-managed encryption key for MediSlot ${Environment} admin SNS alerts
+      EnableKeyRotation: true
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: EnableAccountAdministration
+            Effect: Allow
+            Principal:
+              AWS: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:root
+            Action: 'kms:*'
+            Resource: '*'
+          - Sid: AllowCloudWatchAlarmsToPublishToAdminTopic
+            Effect: Allow
+            Principal:
+              Service: cloudwatch.amazonaws.com
+            Action:
+              - kms:Decrypt
+              - kms:GenerateDataKey*
+            Resource: '*'
+            Condition:
+              StringEquals:
+                kms:EncryptionContext:aws:sns:topicArn: !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:medislot-${Environment}-admin-alerts
+      Tags:
+        - Key: Project
+          Value: MediSlot
+        - Key: Environment
+          Value: !Ref Environment
+
+  AdminAlertsKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub alias/medislot-${Environment}-admin-alerts
+      TargetKeyId: !Ref AdminAlertsKey
+
   AdminAlertsTopic:
     Type: AWS::SNS::Topic
     Properties:
       TopicName: !Sub medislot-${Environment}-admin-alerts
       DisplayName: MediSlot operational alerts
-      KmsMasterKeyId: alias/aws/sns
+      KmsMasterKeyId: !GetAtt AdminAlertsKey.Arn
       Tags:
         - Key: Project
           Value: MediSlot
