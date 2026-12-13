@@ -51,7 +51,8 @@ class _Client:
 
     def create_topic(self, **kwargs):
         self.topic_args = kwargs
-        return {"TopicArn": "arn:aws:sns:us-east-1:123456789012:medislot-dev-user-user-1"}
+        name = kwargs["Name"]
+        return {"TopicArn": f"arn:aws:sns:us-east-1:123456789012:{name}"}
 
     def list_subscriptions_by_topic(self, **kwargs):
         return {"Subscriptions": []}
@@ -75,7 +76,13 @@ def _setup(monkeypatch, sns=None):
     monkeypatch.setattr(config, "table", lambda _name: table)
     monkeypatch.setattr(config, "client", lambda _service: sns)
     monkeypatch.setattr(config, "environment", lambda: "dev")
-    monkeypatch.setattr(db, "fetch_one", lambda _sql, _params: {"email": "patient@example.com"})
+    monkeypatch.setattr(
+        db,
+        "fetch_one",
+        lambda _sql, params: {
+            "email": f"{params[0]}@example.com",
+        },
+    )
     return table, sns
 
 
@@ -91,11 +98,37 @@ def test_dispatch_publishes_once_and_records_attempts(monkeypatch):
     assert len(sns.calls) == 1
     assert sns.calls[0]["TopicArn"].endswith("medislot-dev-user-user-1")
     assert sns.calls[0]["Subject"] == "Appointment confirmed"
-    assert sns.subscription["Endpoint"] == "patient@example.com"
+    assert sns.subscription["Endpoint"] == "user-1@example.com"
     assert sns.calls[0]["MessageAttributes"]["recipientUserId"]["StringValue"] == "user-1"
     record = table.records[_KEY]
     assert (record["status"], record["attemptCount"], record["retryCount"]) == ("SENT", 1, 0)
     assert list(table.records) == [_KEY]  # one item per notification
+
+
+def test_each_user_gets_a_distinct_topic_and_email_subscription(monkeypatch):
+    _table, sns = _setup(monkeypatch)
+
+    patient_topic = dispatch.ensure_user_topic("patient-user-A")
+    doctor_topic = dispatch.ensure_user_topic("doctor-user-B")
+
+    assert patient_topic != doctor_topic
+    assert "medislot-dev-user-patient-user-A" in patient_topic
+    assert "medislot-dev-user-doctor-user-B" in doctor_topic
+    assert sns.subscription["Endpoint"] == "doctor-user-b@example.com"
+    assert sns.subscription["TopicArn"] == doctor_topic
+
+
+def test_missing_user_email_prevents_topic_creation_or_publish(monkeypatch):
+    import pytest
+
+    _table, sns = _setup(monkeypatch)
+    monkeypatch.setattr(db, "fetch_one", lambda *_args: None)
+
+    with pytest.raises(ValueError, match="No active email address"):
+        dispatch.send(*_ARGS)
+
+    assert not hasattr(sns, "topic_args")
+    assert sns.calls == []
 
 
 def test_retry_count_increases_on_each_failure_and_stays_after_success(monkeypatch):
