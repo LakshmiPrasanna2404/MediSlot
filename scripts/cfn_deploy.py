@@ -453,8 +453,6 @@ def main():
     parser.add_argument("--bucket", required=True, help="bucket for the uploaded template")
     parser.add_argument("--import", dest="imports", action="append", default=[],
                         help="logical ID of a resource that may already exist outside the stack")
-    parser.add_argument("--skip-import", action="store_true",
-                        help="skip automatic resource imports; use for normal updates to an existing stack")
     parser.add_argument("--protect", action="append", default=[],
                         help="logical ID that must never be replaced (the step fails instead)")
     args = parser.parse_args()
@@ -492,15 +490,9 @@ def main():
     if status and status.endswith("_IN_PROGRESS"):
         raise SystemExit(f"{args.stack} is busy ({status}); try again when it finishes")
 
-    # Resource imports must be a separate CloudFormation operation from updates.
-    # Monitoring already exists as a managed stack, so update it normally instead
-    # of auto-detecting existing alarm names and starting an IMPORT change set.
-    if args.skip_import:
-        if args.imports:
-            raise SystemExit("--skip-import cannot be combined with --import")
-        print(f"{args.stack}: resource import discovery skipped; proceeding with {('UPDATE' if status else 'CREATE')}.")
-    elif import_existing(cfn, args.stack, cfn_json(body), args.imports, parameters, args.role_arn,
-                         args.bucket, region, tags, stack_exists=bool(status)):
+    # Adopt resources the template would create but that already exist.
+    if import_existing(cfn, args.stack, cfn_json(body), args.imports, parameters, args.role_arn,
+                       args.bucket, region, tags, stack_exists=bool(status)):
         status = stack_status(cfn, args.stack)
 
     change_set_type = "UPDATE" if status else "CREATE"
