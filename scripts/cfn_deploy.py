@@ -455,6 +455,8 @@ def main():
                         help="logical ID of a resource that may already exist outside the stack")
     parser.add_argument("--protect", action="append", default=[],
                         help="logical ID that must never be replaced (the step fails instead)")
+    parser.add_argument("--skip-import", action="store_true",
+                        help="skip automatic import of existing resources")
     args = parser.parse_args()
 
     session = boto3.session.Session()
@@ -490,9 +492,11 @@ def main():
     if status and status.endswith("_IN_PROGRESS"):
         raise SystemExit(f"{args.stack} is busy ({status}); try again when it finishes")
 
-    # Adopt resources the template would create but that already exist.
-    if import_existing(cfn, args.stack, cfn_json(body), args.imports, parameters, args.role_arn,
-                       args.bucket, region, tags, stack_exists=bool(status)):
+    # Adopt existing resources only when automatic import is enabled.
+    if args.skip_import:
+        print("Skipping automatic import of existing resources (--skip-import).")
+    elif import_existing(cfn, args.stack, cfn_json(body), args.imports, parameters, args.role_arn,
+                         args.bucket, region, tags, stack_exists=bool(status)):
         status = stack_status(cfn, args.stack)
 
     change_set_type = "UPDATE" if status else "CREATE"
