@@ -1,138 +1,165 @@
 AWSTemplateFormatVersion: '2010-09-09'
-Description: >-
-  MediSlot monitoring and alerting: operations dashboard, Lambda/API/RDS metrics,
-  business metrics, and SNS alerts for the admin team. Follows the supplied
-  MediSlot architecture: EventBridge invokes notification Lambdas directly;
-  no SQS or DLQ is introduced.
-
+Description: 'MediSlot monitoring and alerting: operations dashboard, Lambda/API/RDS metrics, business metrics, and SNS alerts
+  for the admin team. Follows the supplied MediSlot architecture: EventBridge invokes notification Lambdas directly; no SQS
+  or DLQ is introduced.'
 Parameters:
   Environment:
     Type: String
-    AllowedValues: [dev, prod]
+    AllowedValues:
+    - dev
+    - prod
     Description: Deployment environment
-
   ApiId:
     Type: String
     Description: HTTP API ID from the MediSlot API stack
-
   AdminEmail:
     Type: String
     Default: ''
-    AllowedPattern: '^$|^[^@\s]+@[^@\s]+\.[^@\s]+$'
+    AllowedPattern: ^$|^[^@\s]+@[^@\s]+\.[^@\s]+$
     Description: Optional admin email for CloudWatch alarm notifications. Must confirm the SNS subscription.
-
   ApiLatencyThresholdMs:
     Type: Number
     Default: 3000
     MinValue: 1000
     MaxValue: 30000
     Description: API p95 latency alarm threshold in milliseconds
-
   RdsCpuThresholdPercent:
     Type: Number
     Default: 80
     MinValue: 50
     MaxValue: 99
     Description: RDS CPU alarm threshold
-
   RdsFreeStorageThresholdBytes:
     Type: Number
     Default: 5368709120
     MinValue: 1073741824
     Description: RDS free-storage alarm threshold (default 5 GiB)
-
 Conditions:
-  HasAdminEmail: !Not [!Equals [!Ref AdminEmail, '']]
-
+  HasAdminEmail:
+  - - AdminEmail
+    - ''
 Resources:
   AdminAlertsKey:
     Type: AWS::KMS::Key
     Properties:
-      Description: !Sub Customer-managed encryption key for MediSlot ${Environment} admin SNS alerts
+      Description: Customer-managed encryption key for MediSlot ${Environment} admin SNS alerts
       EnableKeyRotation: true
       KeyPolicy:
         Version: '2012-10-17'
         Statement:
-          - Sid: EnableAccountAdministration
-            Effect: Allow
-            Principal:
-              AWS: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:root
-            Action: 'kms:*'
-            Resource: '*'
-          - Sid: AllowCloudWatchAlarmsToPublishToAdminTopic
-            Effect: Allow
-            Principal:
-              Service: cloudwatch.amazonaws.com
-            Action:
-              - kms:Decrypt
-              - kms:GenerateDataKey*
-            Resource: '*'
-            Condition:
-              StringEquals:
-                kms:EncryptionContext:aws:sns:topicArn: !Sub arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:medislot-${Environment}-admin-alerts
+        - Sid: EnableAccountAdministration
+          Effect: Allow
+          Principal:
+            AWS: arn:${AWS::Partition}:iam::${AWS::AccountId}:root
+          Action: kms:*
+          Resource: '*'
+        - Sid: AllowCloudWatchAlarmsToPublishToAdminTopic
+          Effect: Allow
+          Principal:
+            Service: cloudwatch.amazonaws.com
+          Action:
+          - kms:Decrypt
+          - kms:GenerateDataKey*
+          Resource: '*'
+          Condition:
+            StringEquals:
+              kms:EncryptionContext:aws:sns:topicArn: arn:${AWS::Partition}:sns:${AWS::Region}:${AWS::AccountId}:medislot-${Environment}-admin-alerts
       Tags:
-        - Key: Project
-          Value: MediSlot
-        - Key: Environment
-          Value: !Ref Environment
-
+      - Key: Project
+        Value: MediSlot
+      - Key: Environment
+        Value: Environment
   AdminAlertsKeyAlias:
     Type: AWS::KMS::Alias
     Properties:
-      AliasName: !Sub alias/medislot-${Environment}-admin-alerts
-      TargetKeyId: !Ref AdminAlertsKey
-
+      AliasName: alias/medislot-${Environment}-admin-alerts
+      TargetKeyId: AdminAlertsKey
   AdminAlertsTopic:
     Type: AWS::SNS::Topic
     Properties:
-      TopicName: !Sub medislot-${Environment}-admin-alerts
+      TopicName: medislot-${Environment}-admin-alerts
       DisplayName: MediSlot operational alerts
-      KmsMasterKeyId: !GetAtt AdminAlertsKey.Arn
+      KmsMasterKeyId: AdminAlertsKey.Arn
       Tags:
-        - Key: Project
-          Value: MediSlot
-        - Key: Environment
-          Value: !Ref Environment
-
+      - Key: Project
+        Value: MediSlot
+      - Key: Environment
+        Value: Environment
   AdminAlertsEmail:
     Type: AWS::SNS::Subscription
     Condition: HasAdminEmail
     Properties:
-      TopicArn: !Ref AdminAlertsTopic
+      TopicArn: AdminAlertsTopic
       Protocol: email
-      Endpoint: !Ref AdminEmail
-
+      Endpoint: AdminEmail
   OperationsDashboard:
     Type: AWS::CloudWatch::Dashboard
     Properties:
-      DashboardName: !Sub medislot-operations-${Environment}
-      DashboardBody: !Sub |
-        {
-          "widgets": [
-            {"type":"metric","x":0,"y":0,"width":12,"height":6,"properties":{"title":"API requests and 5xx errors","region":"${AWS::Region}","view":"timeSeries","stacked":false,"metrics":[["AWS/ApiGateway","Count","ApiId","${ApiId}","Stage","${Environment}",{"stat":"Sum","label":"Requests"}],["AWS/ApiGateway","5xx","ApiId","${ApiId}","Stage","${Environment}",{"stat":"Sum","label":"5xx"}]]}},
-            {"type":"metric","x":12,"y":0,"width":12,"height":6,"properties":{"title":"API latency","region":"${AWS::Region}","view":"timeSeries","metrics":[["AWS/ApiGateway","Latency","ApiId","${ApiId}","Stage","${Environment}",{"stat":"p95","label":"p95 latency"}],["AWS/ApiGateway","IntegrationLatency","ApiId","${ApiId}","Stage","${Environment}",{"stat":"p95","label":"p95 integration"}]]}},
-            {"type":"metric","x":0,"y":6,"width":12,"height":6,"properties":{"title":"Lambda errors and throttles","region":"${AWS::Region}","view":"timeSeries","metrics":[["AWS/Lambda","Errors","FunctionName","medislot-${Environment}-booking",{"stat":"Sum"}],["AWS/Lambda","Errors","FunctionName","medislot-${Environment}-waitlist",{"stat":"Sum"}],["AWS/Lambda","Errors","FunctionName","medislot-${Environment}-notification",{"stat":"Sum"}],["AWS/Lambda","Errors","FunctionName","medislot-${Environment}-waitlist-processor",{"stat":"Sum"}],["AWS/Lambda","Errors","FunctionName","medislot-${Environment}-reschedule-starter",{"stat":"Sum"}],["AWS/Lambda","Throttles","FunctionName","medislot-${Environment}-booking",{"stat":"Sum"}],["AWS/Lambda","Throttles","FunctionName","medislot-${Environment}-waitlist",{"stat":"Sum"}]]}},
-            {"type":"metric","x":12,"y":6,"width":12,"height":6,"properties":{"title":"Booking, waitlist and notification business metrics","region":"${AWS::Region}","view":"timeSeries","metrics":[["medislot","AppointmentsBooked",{"stat":"Sum"}],["medislot","BookingConflictRetries",{"stat":"Sum"}],["medislot","WaitlistPromotions",{"stat":"Sum"}],["medislot","WaitlistAccepted",{"stat":"Sum"}],["medislot","EventPublishFailures",{"stat":"Sum"}],["medislot","NotificationFailures",{"stat":"Sum"}]]}},
-            {"type":"metric","x":0,"y":12,"width":12,"height":6,"properties":{"title":"Reschedule saga and slot cancellation","region":"${AWS::Region}","view":"timeSeries","metrics":[["medislot","ReschedulesSucceeded",{"stat":"Sum"}],["medislot","ReschedulesCompensated",{"stat":"Sum"}],["medislot","RescheduleStartFailures",{"stat":"Sum"}],["medislot","SlotsCancelled",{"stat":"Sum"}],["medislot","SlotCancelStartFailures",{"stat":"Sum"}]]}},
-            {"type":"metric","x":12,"y":12,"width":12,"height":6,"properties":{"title":"RDS health","region":"${AWS::Region}","view":"timeSeries","metrics":[["AWS/RDS","CPUUtilization","DBInstanceIdentifier","medislot-${Environment}-mysql",{"stat":"Average"}],["AWS/RDS","FreeStorageSpace","DBInstanceIdentifier","medislot-${Environment}-mysql",{"stat":"Minimum","yAxis":"right"}],["AWS/RDS","DatabaseConnections","DBInstanceIdentifier","medislot-${Environment}-mysql",{"stat":"Maximum","yAxis":"right"}]]}},
-            {"type":"metric","x":0,"y":18,"width":12,"height":6,"properties":{"title":"DynamoDB capacity and throttling","region":"${AWS::Region}","view":"timeSeries","metrics":[["AWS/DynamoDB","ConsumedReadCapacityUnits","TableName","medislot-${Environment}-doctor-slots",{"stat":"Sum"}],["AWS/DynamoDB","ConsumedWriteCapacityUnits","TableName","medislot-${Environment}-doctor-slots",{"stat":"Sum"}],["AWS/DynamoDB","ThrottledRequests","TableName","medislot-${Environment}-doctor-slots",{"stat":"Sum"}],["AWS/DynamoDB","ThrottledRequests","TableName","medislot-${Environment}-waitlist",{"stat":"Sum"}],["AWS/DynamoDB","ThrottledRequests","TableName","medislot-${Environment}-hold-offers",{"stat":"Sum"}]]}},
-            {"type":"metric","x":0,"y":24,"width":12,"height":6,"properties":{"title":"Step Functions executions","region":"${AWS::Region}","view":"timeSeries","metrics":[["AWS/States","ExecutionsStarted","StateMachineArn","arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:medislot-${Environment}-reschedule",{"stat":"Sum"}],["AWS/States","ExecutionsFailed","StateMachineArn","arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:medislot-${Environment}-reschedule",{"stat":"Sum"}],["AWS/States","ExecutionsTimedOut","StateMachineArn","arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:medislot-${Environment}-reschedule",{"stat":"Sum"}],["AWS/States","ExecutionsStarted","StateMachineArn","arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:medislot-${Environment}-slot-cancel",{"stat":"Sum"}],["AWS/States","ExecutionsFailed","StateMachineArn","arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:medislot-${Environment}-slot-cancel",{"stat":"Sum"}]]}},
-            {"type":"metric","x":12,"y":18,"width":12,"height":6,"properties":{"title":"EventBridge delivery","region":"${AWS::Region}","view":"timeSeries","metrics":[["AWS/Events","Invocations","RuleName","medislot-${Environment}-notification","EventBusName","medislot-${Environment}-events",{"stat":"Sum"}],["AWS/Events","FailedInvocations","RuleName","medislot-${Environment}-notification","EventBusName","medislot-${Environment}-events",{"stat":"Sum"}],["AWS/Events","Invocations","RuleName","medislot-${Environment}-waitlist-processor","EventBusName","medislot-${Environment}-events",{"stat":"Sum"}],["AWS/Events","FailedInvocations","RuleName","medislot-${Environment}-waitlist-processor","EventBusName","medislot-${Environment}-events",{"stat":"Sum"}]]}}
-          ]
-        }
-
+      DashboardName: medislot-operations-${Environment}
+      DashboardBody: "{\n  \"widgets\": [\n    {\"type\":\"metric\",\"x\":0,\"y\":0,\"width\":12,\"height\":6,\"properties\"\
+        :{\"title\":\"API requests and 5xx errors\",\"region\":\"${AWS::Region}\",\"view\":\"timeSeries\",\"stacked\":false,\"\
+        metrics\":[[\"AWS/ApiGateway\",\"Count\",\"ApiId\",\"${ApiId}\",\"Stage\",\"${Environment}\",{\"stat\":\"Sum\",\"\
+        label\":\"Requests\"}],[\"AWS/ApiGateway\",\"5xx\",\"ApiId\",\"${ApiId}\",\"Stage\",\"${Environment}\",{\"stat\":\"\
+        Sum\",\"label\":\"5xx\"}]]}},\n    {\"type\":\"metric\",\"x\":12,\"y\":0,\"width\":12,\"height\":6,\"properties\"\
+        :{\"title\":\"API latency\",\"region\":\"${AWS::Region}\",\"view\":\"timeSeries\",\"metrics\":[[\"AWS/ApiGateway\"\
+        ,\"Latency\",\"ApiId\",\"${ApiId}\",\"Stage\",\"${Environment}\",{\"stat\":\"p95\",\"label\":\"p95 latency\"}],[\"\
+        AWS/ApiGateway\",\"IntegrationLatency\",\"ApiId\",\"${ApiId}\",\"Stage\",\"${Environment}\",{\"stat\":\"p95\",\"label\"\
+        :\"p95 integration\"}]]}},\n    {\"type\":\"metric\",\"x\":0,\"y\":6,\"width\":12,\"height\":6,\"properties\":{\"\
+        title\":\"Lambda errors and throttles\",\"region\":\"${AWS::Region}\",\"view\":\"timeSeries\",\"metrics\":[[\"AWS/Lambda\"\
+        ,\"Errors\",\"FunctionName\",\"medislot-${Environment}-booking\",{\"stat\":\"Sum\"}],[\"AWS/Lambda\",\"Errors\",\"\
+        FunctionName\",\"medislot-${Environment}-waitlist\",{\"stat\":\"Sum\"}],[\"AWS/Lambda\",\"Errors\",\"FunctionName\"\
+        ,\"medislot-${Environment}-notification\",{\"stat\":\"Sum\"}],[\"AWS/Lambda\",\"Errors\",\"FunctionName\",\"medislot-${Environment}-waitlist-processor\"\
+        ,{\"stat\":\"Sum\"}],[\"AWS/Lambda\",\"Errors\",\"FunctionName\",\"medislot-${Environment}-reschedule-starter\",{\"\
+        stat\":\"Sum\"}],[\"AWS/Lambda\",\"Throttles\",\"FunctionName\",\"medislot-${Environment}-booking\",{\"stat\":\"Sum\"\
+        }],[\"AWS/Lambda\",\"Throttles\",\"FunctionName\",\"medislot-${Environment}-waitlist\",{\"stat\":\"Sum\"}]]}},\n \
+        \   {\"type\":\"metric\",\"x\":12,\"y\":6,\"width\":12,\"height\":6,\"properties\":{\"title\":\"Booking, waitlist\
+        \ and notification business metrics\",\"region\":\"${AWS::Region}\",\"view\":\"timeSeries\",\"metrics\":[[\"medislot\"\
+        ,\"AppointmentsBooked\",{\"stat\":\"Sum\"}],[\"medislot\",\"BookingConflictRetries\",{\"stat\":\"Sum\"}],[\"medislot\"\
+        ,\"WaitlistPromotions\",{\"stat\":\"Sum\"}],[\"medislot\",\"WaitlistAccepted\",{\"stat\":\"Sum\"}],[\"medislot\",\"\
+        EventPublishFailures\",{\"stat\":\"Sum\"}],[\"medislot\",\"NotificationFailures\",{\"stat\":\"Sum\"}]]}},\n    {\"\
+        type\":\"metric\",\"x\":0,\"y\":12,\"width\":12,\"height\":6,\"properties\":{\"title\":\"Reschedule saga and slot\
+        \ cancellation\",\"region\":\"${AWS::Region}\",\"view\":\"timeSeries\",\"metrics\":[[\"medislot\",\"ReschedulesSucceeded\"\
+        ,{\"stat\":\"Sum\"}],[\"medislot\",\"ReschedulesCompensated\",{\"stat\":\"Sum\"}],[\"medislot\",\"RescheduleStartFailures\"\
+        ,{\"stat\":\"Sum\"}],[\"medislot\",\"SlotsCancelled\",{\"stat\":\"Sum\"}],[\"medislot\",\"SlotCancelStartFailures\"\
+        ,{\"stat\":\"Sum\"}]]}},\n    {\"type\":\"metric\",\"x\":12,\"y\":12,\"width\":12,\"height\":6,\"properties\":{\"\
+        title\":\"RDS health\",\"region\":\"${AWS::Region}\",\"view\":\"timeSeries\",\"metrics\":[[\"AWS/RDS\",\"CPUUtilization\"\
+        ,\"DBInstanceIdentifier\",\"medislot-${Environment}-mysql\",{\"stat\":\"Average\"}],[\"AWS/RDS\",\"FreeStorageSpace\"\
+        ,\"DBInstanceIdentifier\",\"medislot-${Environment}-mysql\",{\"stat\":\"Minimum\",\"yAxis\":\"right\"}],[\"AWS/RDS\"\
+        ,\"DatabaseConnections\",\"DBInstanceIdentifier\",\"medislot-${Environment}-mysql\",{\"stat\":\"Maximum\",\"yAxis\"\
+        :\"right\"}]]}},\n    {\"type\":\"metric\",\"x\":0,\"y\":18,\"width\":12,\"height\":6,\"properties\":{\"title\":\"\
+        DynamoDB capacity and throttling\",\"region\":\"${AWS::Region}\",\"view\":\"timeSeries\",\"metrics\":[[\"AWS/DynamoDB\"\
+        ,\"ConsumedReadCapacityUnits\",\"TableName\",\"medislot-${Environment}-doctor-slots\",{\"stat\":\"Sum\"}],[\"AWS/DynamoDB\"\
+        ,\"ConsumedWriteCapacityUnits\",\"TableName\",\"medislot-${Environment}-doctor-slots\",{\"stat\":\"Sum\"}],[\"AWS/DynamoDB\"\
+        ,\"ThrottledRequests\",\"TableName\",\"medislot-${Environment}-doctor-slots\",{\"stat\":\"Sum\"}],[\"AWS/DynamoDB\"\
+        ,\"ThrottledRequests\",\"TableName\",\"medislot-${Environment}-waitlist\",{\"stat\":\"Sum\"}],[\"AWS/DynamoDB\",\"\
+        ThrottledRequests\",\"TableName\",\"medislot-${Environment}-hold-offers\",{\"stat\":\"Sum\"}]]}},\n    {\"type\":\"\
+        metric\",\"x\":0,\"y\":24,\"width\":12,\"height\":6,\"properties\":{\"title\":\"Step Functions executions\",\"region\"\
+        :\"${AWS::Region}\",\"view\":\"timeSeries\",\"metrics\":[[\"AWS/States\",\"ExecutionsStarted\",\"StateMachineArn\"\
+        ,\"arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:medislot-${Environment}-reschedule\"\
+        ,{\"stat\":\"Sum\"}],[\"AWS/States\",\"ExecutionsFailed\",\"StateMachineArn\",\"arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:medislot-${Environment}-reschedule\"\
+        ,{\"stat\":\"Sum\"}],[\"AWS/States\",\"ExecutionsTimedOut\",\"StateMachineArn\",\"arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:medislot-${Environment}-reschedule\"\
+        ,{\"stat\":\"Sum\"}],[\"AWS/States\",\"ExecutionsStarted\",\"StateMachineArn\",\"arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:medislot-${Environment}-slot-cancel\"\
+        ,{\"stat\":\"Sum\"}],[\"AWS/States\",\"ExecutionsFailed\",\"StateMachineArn\",\"arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:medislot-${Environment}-slot-cancel\"\
+        ,{\"stat\":\"Sum\"}]]}},\n    {\"type\":\"metric\",\"x\":12,\"y\":18,\"width\":12,\"height\":6,\"properties\":{\"\
+        title\":\"EventBridge delivery\",\"region\":\"${AWS::Region}\",\"view\":\"timeSeries\",\"metrics\":[[\"AWS/Events\"\
+        ,\"Invocations\",\"RuleName\",\"medislot-${Environment}-notification\",\"EventBusName\",\"medislot-${Environment}-events\"\
+        ,{\"stat\":\"Sum\"}],[\"AWS/Events\",\"FailedInvocations\",\"RuleName\",\"medislot-${Environment}-notification\",\"\
+        EventBusName\",\"medislot-${Environment}-events\",{\"stat\":\"Sum\"}],[\"AWS/Events\",\"Invocations\",\"RuleName\"\
+        ,\"medislot-${Environment}-waitlist-processor\",\"EventBusName\",\"medislot-${Environment}-events\",{\"stat\":\"Sum\"\
+        }],[\"AWS/Events\",\"FailedInvocations\",\"RuleName\",\"medislot-${Environment}-waitlist-processor\",\"EventBusName\"\
+        ,\"medislot-${Environment}-events\",{\"stat\":\"Sum\"}]]}}\n  ]\n}\n"
   Api5xxAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
-      AlarmName: !Sub medislot-${Environment}-api-5xx
+      AlarmName: medislot-${Environment}-api-5xx
       AlarmDescription: HTTP API returned one or more 5xx responses in five minutes.
       Namespace: AWS/ApiGateway
       MetricName: 5xx
       Dimensions:
-        - Name: ApiId
-          Value: !Ref ApiId
-        - Name: Stage
-          Value: !Ref Environment
+      - Name: ApiId
+        Value: ApiId
+      - Name: Stage
+        Value: Environment
       Statistic: Sum
       Period: 300
       EvaluationPeriods: 1
@@ -140,131 +167,45 @@ Resources:
       Threshold: 1
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
-      AlarmActions: [!Ref AdminAlertsTopic]
-      OKActions: [!Ref AdminAlertsTopic]
-      Tags: [{Key: Project, Value: MediSlot}, {Key: Environment, Value: !Ref Environment}]
-
+      AlarmActions:
+      - AdminAlertsTopic
+      OKActions:
+      - AdminAlertsTopic
+      Tags:
+      - Key: Project
+        Value: MediSlot
+      - Key: Environment
+        Value: Environment
   ApiLatencyAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
-      AlarmName: !Sub medislot-${Environment}-api-latency-p95
+      AlarmName: medislot-${Environment}-api-latency-p95
       AlarmDescription: HTTP API p95 latency exceeded the configured threshold.
       Namespace: AWS/ApiGateway
       MetricName: Latency
       Dimensions:
-        - Name: ApiId
-          Value: !Ref ApiId
-        - Name: Stage
-          Value: !Ref Environment
+      - Name: ApiId
+        Value: ApiId
+      - Name: Stage
+        Value: Environment
       ExtendedStatistic: p95
       Period: 300
       EvaluationPeriods: 2
       DatapointsToAlarm: 2
-      Threshold: !Ref ApiLatencyThresholdMs
+      Threshold: ApiLatencyThresholdMs
       ComparisonOperator: GreaterThanThreshold
       TreatMissingData: notBreaching
-      AlarmActions: [!Ref AdminAlertsTopic]
-      Tags: [{Key: Project, Value: MediSlot}, {Key: Environment, Value: !Ref Environment}]
-
-  BookingLambdaErrorsAlarm:
-    Type: AWS::CloudWatch::Alarm
-    Properties:
-      AlarmName: !Sub medislot-${Environment}-booking-lambda-errors
-      AlarmDescription: Booking Lambda returned an invocation error.
-      Namespace: AWS/Lambda
-      MetricName: Errors
-      Dimensions:
-        - Name: FunctionName
-          Value: !Sub medislot-${Environment}-booking
-      Statistic: Sum
-      Period: 300
-      EvaluationPeriods: 1
-      Threshold: 1
-      ComparisonOperator: GreaterThanOrEqualToThreshold
-      TreatMissingData: notBreaching
-      AlarmActions: [!Ref AdminAlertsTopic]
-      Tags: [{Key: Project, Value: MediSlot}, {Key: Environment, Value: !Ref Environment}]
-
-  WaitlistLambdaErrorsAlarm:
-    Type: AWS::CloudWatch::Alarm
-    Properties:
-      AlarmName: !Sub medislot-${Environment}-waitlist-lambda-errors
-      AlarmDescription: Waitlist Lambda returned an invocation error.
-      Namespace: AWS/Lambda
-      MetricName: Errors
-      Dimensions:
-        - Name: FunctionName
-          Value: !Sub medislot-${Environment}-waitlist
-      Statistic: Sum
-      Period: 300
-      EvaluationPeriods: 1
-      Threshold: 1
-      ComparisonOperator: GreaterThanOrEqualToThreshold
-      TreatMissingData: notBreaching
-      AlarmActions: [!Ref AdminAlertsTopic]
-      Tags: [{Key: Project, Value: MediSlot}, {Key: Environment, Value: !Ref Environment}]
-
-  NotificationLambdaErrorsAlarm:
-    Type: AWS::CloudWatch::Alarm
-    Properties:
-      AlarmName: !Sub medislot-${Environment}-notification-lambda-errors
-      AlarmDescription: Notification Lambda returned an invocation error.
-      Namespace: AWS/Lambda
-      MetricName: Errors
-      Dimensions:
-        - Name: FunctionName
-          Value: !Sub medislot-${Environment}-notification
-      Statistic: Sum
-      Period: 300
-      EvaluationPeriods: 1
-      Threshold: 1
-      ComparisonOperator: GreaterThanOrEqualToThreshold
-      TreatMissingData: notBreaching
-      AlarmActions: [!Ref AdminAlertsTopic]
-      Tags: [{Key: Project, Value: MediSlot}, {Key: Environment, Value: !Ref Environment}]
-
-  BookingLambdaThrottlesAlarm:
-    Type: AWS::CloudWatch::Alarm
-    Properties:
-      AlarmName: !Sub medislot-${Environment}-booking-lambda-throttles
-      AlarmDescription: Booking Lambda invocation was throttled.
-      Namespace: AWS/Lambda
-      MetricName: Throttles
-      Dimensions:
-        - Name: FunctionName
-          Value: !Sub medislot-${Environment}-booking
-      Statistic: Sum
-      Period: 300
-      EvaluationPeriods: 1
-      Threshold: 1
-      ComparisonOperator: GreaterThanOrEqualToThreshold
-      TreatMissingData: notBreaching
-      AlarmActions: [!Ref AdminAlertsTopic]
-      Tags: [{Key: Project, Value: MediSlot}, {Key: Environment, Value: !Ref Environment}]
-
-  WaitlistLambdaThrottlesAlarm:
-    Type: AWS::CloudWatch::Alarm
-    Properties:
-      AlarmName: !Sub medislot-${Environment}-waitlist-lambda-throttles
-      AlarmDescription: Waitlist Lambda invocation was throttled.
-      Namespace: AWS/Lambda
-      MetricName: Throttles
-      Dimensions:
-        - Name: FunctionName
-          Value: !Sub medislot-${Environment}-waitlist
-      Statistic: Sum
-      Period: 300
-      EvaluationPeriods: 1
-      Threshold: 1
-      ComparisonOperator: GreaterThanOrEqualToThreshold
-      TreatMissingData: notBreaching
-      AlarmActions: [!Ref AdminAlertsTopic]
-      Tags: [{Key: Project, Value: MediSlot}, {Key: Environment, Value: !Ref Environment}]
-
+      AlarmActions:
+      - AdminAlertsTopic
+      Tags:
+      - Key: Project
+        Value: MediSlot
+      - Key: Environment
+        Value: Environment
   BookingConflictAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
-      AlarmName: !Sub medislot-${Environment}-booking-conflict-retries
+      AlarmName: medislot-${Environment}-booking-conflict-retries
       AlarmDescription: Elevated conditional-write conflicts during booking or waitlist seat operations.
       Namespace: medislot
       MetricName: BookingConflictRetries
@@ -274,13 +215,17 @@ Resources:
       Threshold: 10
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
-      AlarmActions: [!Ref AdminAlertsTopic]
-      Tags: [{Key: Project, Value: MediSlot}, {Key: Environment, Value: !Ref Environment}]
-
+      AlarmActions:
+      - AdminAlertsTopic
+      Tags:
+      - Key: Project
+        Value: MediSlot
+      - Key: Environment
+        Value: Environment
   EventPublishFailureAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
-      AlarmName: !Sub medislot-${Environment}-event-publish-failures
+      AlarmName: medislot-${Environment}-event-publish-failures
       AlarmDescription: One or more domain event publications failed.
       Namespace: medislot
       MetricName: EventPublishFailures
@@ -290,13 +235,17 @@ Resources:
       Threshold: 1
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
-      AlarmActions: [!Ref AdminAlertsTopic]
-      Tags: [{Key: Project, Value: MediSlot}, {Key: Environment, Value: !Ref Environment}]
-
+      AlarmActions:
+      - AdminAlertsTopic
+      Tags:
+      - Key: Project
+        Value: MediSlot
+      - Key: Environment
+        Value: Environment
   RescheduleCompensationAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
-      AlarmName: !Sub medislot-${Environment}-reschedule-compensations
+      AlarmName: medislot-${Environment}-reschedule-compensations
       AlarmDescription: A reschedule saga compensation occurred and requires operational review.
       Namespace: medislot
       MetricName: ReschedulesCompensated
@@ -306,54 +255,618 @@ Resources:
       Threshold: 1
       ComparisonOperator: GreaterThanOrEqualToThreshold
       TreatMissingData: notBreaching
-      AlarmActions: [!Ref AdminAlertsTopic]
-      Tags: [{Key: Project, Value: MediSlot}, {Key: Environment, Value: !Ref Environment}]
-
+      AlarmActions:
+      - AdminAlertsTopic
+      Tags:
+      - Key: Project
+        Value: MediSlot
+      - Key: Environment
+        Value: Environment
   RdsCpuAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
-      AlarmName: !Sub medislot-${Environment}-rds-cpu
+      AlarmName: medislot-${Environment}-rds-cpu
       AlarmDescription: RDS average CPU utilization is above the configured threshold.
       Namespace: AWS/RDS
       MetricName: CPUUtilization
       Dimensions:
-        - Name: DBInstanceIdentifier
-          Value: !Sub medislot-${Environment}-mysql
+      - Name: DBInstanceIdentifier
+        Value: medislot-${Environment}-mysql
       Statistic: Average
       Period: 300
       EvaluationPeriods: 2
       DatapointsToAlarm: 2
-      Threshold: !Ref RdsCpuThresholdPercent
+      Threshold: RdsCpuThresholdPercent
       ComparisonOperator: GreaterThanThreshold
       TreatMissingData: notBreaching
-      AlarmActions: [!Ref AdminAlertsTopic]
-      Tags: [{Key: Project, Value: MediSlot}, {Key: Environment, Value: !Ref Environment}]
-
+      AlarmActions:
+      - AdminAlertsTopic
+      Tags:
+      - Key: Project
+        Value: MediSlot
+      - Key: Environment
+        Value: Environment
   RdsFreeStorageAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
-      AlarmName: !Sub medislot-${Environment}-rds-free-storage
+      AlarmName: medislot-${Environment}-rds-free-storage
       AlarmDescription: RDS free storage is below the configured threshold.
       Namespace: AWS/RDS
       MetricName: FreeStorageSpace
       Dimensions:
-        - Name: DBInstanceIdentifier
-          Value: !Sub medislot-${Environment}-mysql
+      - Name: DBInstanceIdentifier
+        Value: medislot-${Environment}-mysql
       Statistic: Minimum
       Period: 300
       EvaluationPeriods: 1
-      Threshold: !Ref RdsFreeStorageThresholdBytes
+      Threshold: RdsFreeStorageThresholdBytes
       ComparisonOperator: LessThanThreshold
       TreatMissingData: notBreaching
-      AlarmActions: [!Ref AdminAlertsTopic]
-      Tags: [{Key: Project, Value: MediSlot}, {Key: Environment, Value: !Ref Environment}]
-
+      AlarmActions:
+      - AdminAlertsTopic
+      Tags:
+      - Key: Project
+        Value: MediSlot
+      - Key: Environment
+        Value: Environment
+  AuthLambdaErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medislot-${Environment}-auth-errors
+      AlarmDescription: auth Lambda errors detected in five minutes.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+      - Name: FunctionName
+        Value: medislot-${Environment}-auth
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+      - AdminAlertsTopic
+      Tags:
+      - Key: Project
+        Value: MediSlot
+      - Key: Environment
+        Value: Environment
+  AuthLambdaThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medislot-${Environment}-auth-throttles
+      AlarmDescription: auth Lambda throttles detected in five minutes.
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+      - Name: FunctionName
+        Value: medislot-${Environment}-auth
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+      - AdminAlertsTopic
+      Tags:
+      - Key: Project
+        Value: MediSlot
+      - Key: Environment
+        Value: Environment
+  AuthorizerLambdaErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medislot-${Environment}-authorizer-errors
+      AlarmDescription: authorizer Lambda errors detected in five minutes.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+      - Name: FunctionName
+        Value: medislot-${Environment}-authorizer
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+      - AdminAlertsTopic
+      Tags:
+      - Key: Project
+        Value: MediSlot
+      - Key: Environment
+        Value: Environment
+  AuthorizerLambdaThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medislot-${Environment}-authorizer-throttles
+      AlarmDescription: authorizer Lambda throttles detected in five minutes.
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+      - Name: FunctionName
+        Value: medislot-${Environment}-authorizer
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+      - AdminAlertsTopic
+      Tags:
+      - Key: Project
+        Value: MediSlot
+      - Key: Environment
+        Value: Environment
+  BookingLambdaErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medislot-${Environment}-booking-errors
+      AlarmDescription: booking Lambda errors detected in five minutes.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+      - Name: FunctionName
+        Value: medislot-${Environment}-booking
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+      - AdminAlertsTopic
+      Tags:
+      - Key: Project
+        Value: MediSlot
+      - Key: Environment
+        Value: Environment
+  BookingLambdaThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medislot-${Environment}-booking-throttles
+      AlarmDescription: booking Lambda throttles detected in five minutes.
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+      - Name: FunctionName
+        Value: medislot-${Environment}-booking
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+      - AdminAlertsTopic
+      Tags:
+      - Key: Project
+        Value: MediSlot
+      - Key: Environment
+        Value: Environment
+  CancelLambdaErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medislot-${Environment}-cancel-errors
+      AlarmDescription: cancel Lambda errors detected in five minutes.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+      - Name: FunctionName
+        Value: medislot-${Environment}-cancel
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+      - AdminAlertsTopic
+      Tags:
+      - Key: Project
+        Value: MediSlot
+      - Key: Environment
+        Value: Environment
+  WaitlistLambdaErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medislot-${Environment}-waitlist-errors
+      AlarmDescription: waitlist Lambda errors detected in five minutes.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+      - Name: FunctionName
+        Value: medislot-${Environment}-waitlist
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+      - AdminAlertsTopic
+      Tags:
+      - Key: Project
+        Value: MediSlot
+      - Key: Environment
+        Value: Environment
+  WaitlistLambdaThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medislot-${Environment}-waitlist-throttles
+      AlarmDescription: waitlist Lambda throttles detected in five minutes.
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+      - Name: FunctionName
+        Value: medislot-${Environment}-waitlist
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+      - AdminAlertsTopic
+      Tags:
+      - Key: Project
+        Value: MediSlot
+      - Key: Environment
+        Value: Environment
+  NotificationLambdaErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medislot-${Environment}-notification-errors
+      AlarmDescription: notification Lambda errors detected in five minutes.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+      - Name: FunctionName
+        Value: medislot-${Environment}-notification
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+      - AdminAlertsTopic
+      Tags:
+      - Key: Project
+        Value: MediSlot
+      - Key: Environment
+        Value: Environment
+  NotificationLambdaThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medislot-${Environment}-notification-throttles
+      AlarmDescription: notification Lambda throttles detected in five minutes.
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+      - Name: FunctionName
+        Value: medislot-${Environment}-notification
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+      - AdminAlertsTopic
+      Tags:
+      - Key: Project
+        Value: MediSlot
+      - Key: Environment
+        Value: Environment
+  RefreshtokensDynamoThrottledRequestsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medislot-${Environment}-refresh-tokens-dynamodb-throttledrequests
+      AlarmDescription: DynamoDB refresh-tokens table reported ThrottledRequests.
+      Namespace: AWS/DynamoDB
+      MetricName: ThrottledRequests
+      Dimensions:
+      - Name: TableName
+        Value: medislot-${Environment}-refresh-tokens
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+      - AdminAlertsTopic
+      Tags:
+      - Key: Project
+        Value: MediSlot
+      - Key: Environment
+        Value: Environment
+  ActivetokensDynamoThrottledRequestsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medislot-${Environment}-active-tokens-dynamodb-throttledrequests
+      AlarmDescription: DynamoDB active-tokens table reported ThrottledRequests.
+      Namespace: AWS/DynamoDB
+      MetricName: ThrottledRequests
+      Dimensions:
+      - Name: TableName
+        Value: medislot-${Environment}-active-tokens
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+      - AdminAlertsTopic
+      Tags:
+      - Key: Project
+        Value: MediSlot
+      - Key: Environment
+        Value: Environment
+  DoctorslotsDynamoThrottledRequestsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medislot-${Environment}-doctor-slots-dynamodb-throttledrequests
+      AlarmDescription: DynamoDB doctor-slots table reported ThrottledRequests.
+      Namespace: AWS/DynamoDB
+      MetricName: ThrottledRequests
+      Dimensions:
+      - Name: TableName
+        Value: medislot-${Environment}-doctor-slots
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+      - AdminAlertsTopic
+      Tags:
+      - Key: Project
+        Value: MediSlot
+      - Key: Environment
+        Value: Environment
+  SeatsDynamoThrottledRequestsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medislot-${Environment}-seats-dynamodb-throttledrequests
+      AlarmDescription: DynamoDB seats table reported ThrottledRequests.
+      Namespace: AWS/DynamoDB
+      MetricName: ThrottledRequests
+      Dimensions:
+      - Name: TableName
+        Value: medislot-${Environment}-seats
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+      - AdminAlertsTopic
+      Tags:
+      - Key: Project
+        Value: MediSlot
+      - Key: Environment
+        Value: Environment
+  WaitlistDynamoThrottledRequestsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medislot-${Environment}-waitlist-dynamodb-throttledrequests
+      AlarmDescription: DynamoDB waitlist table reported ThrottledRequests.
+      Namespace: AWS/DynamoDB
+      MetricName: ThrottledRequests
+      Dimensions:
+      - Name: TableName
+        Value: medislot-${Environment}-waitlist
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+      - AdminAlertsTopic
+      Tags:
+      - Key: Project
+        Value: MediSlot
+      - Key: Environment
+        Value: Environment
+  HoldoffersDynamoThrottledRequestsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medislot-${Environment}-hold-offers-dynamodb-throttledrequests
+      AlarmDescription: DynamoDB hold-offers table reported ThrottledRequests.
+      Namespace: AWS/DynamoDB
+      MetricName: ThrottledRequests
+      Dimensions:
+      - Name: TableName
+        Value: medislot-${Environment}-hold-offers
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+      - AdminAlertsTopic
+      Tags:
+      - Key: Project
+        Value: MediSlot
+      - Key: Environment
+        Value: Environment
+  IdempotencyDynamoThrottledRequestsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medislot-${Environment}-idempotency-dynamodb-throttledrequests
+      AlarmDescription: DynamoDB idempotency table reported ThrottledRequests.
+      Namespace: AWS/DynamoDB
+      MetricName: ThrottledRequests
+      Dimensions:
+      - Name: TableName
+        Value: medislot-${Environment}-idempotency
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+      - AdminAlertsTopic
+      Tags:
+      - Key: Project
+        Value: MediSlot
+      - Key: Environment
+        Value: Environment
+  DispatchlogDynamoThrottledRequestsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medislot-${Environment}-dispatch-log-dynamodb-throttledrequests
+      AlarmDescription: DynamoDB dispatch-log table reported ThrottledRequests.
+      Namespace: AWS/DynamoDB
+      MetricName: ThrottledRequests
+      Dimensions:
+      - Name: TableName
+        Value: medislot-${Environment}-dispatch-log
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+      - AdminAlertsTopic
+      Tags:
+      - Key: Project
+        Value: MediSlot
+      - Key: Environment
+        Value: Environment
+  RdsDatabaseConnectionsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medislot-${Environment}-rds-high-connections
+      AlarmDescription: RDS database connections exceeded 80.
+      Namespace: AWS/RDS
+      MetricName: DatabaseConnections
+      Dimensions:
+      - Name: DBInstanceIdentifier
+        Value: medislot-${Environment}-mysql
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      Threshold: 80
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+      - AdminAlertsTopic
+      Tags:
+      - Key: Project
+        Value: MediSlot
+      - Key: Environment
+        Value: Environment
+  RdsFreeableMemoryAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medislot-${Environment}-rds-low-freeable-memory
+      AlarmDescription: RDS freeable memory dropped below 256 MiB.
+      Namespace: AWS/RDS
+      MetricName: FreeableMemory
+      Dimensions:
+      - Name: DBInstanceIdentifier
+        Value: medislot-${Environment}-mysql
+      Statistic: Minimum
+      Period: 300
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      Threshold: 268435456
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+      - AdminAlertsTopic
+      Tags:
+      - Key: Project
+        Value: MediSlot
+      - Key: Environment
+        Value: Environment
+  ReschedulestarterLambdaErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medislot-${Environment}-reschedule-starter-errors
+      AlarmDescription: reschedule-starter Lambda errors detected in five minutes.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+      - Name: FunctionName
+        Value: medislot-${Environment}-reschedule-starter
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+      - AdminAlertsTopic
+      Tags:
+      - Key: Project
+        Value: MediSlot
+      - Key: Environment
+        Value: Environment
+  ReschedulestarterLambdaThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: medislot-${Environment}-reschedule-starter-throttles
+      AlarmDescription: reschedule-starter Lambda throttles detected in five minutes.
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+      - Name: FunctionName
+        Value: medislot-${Environment}-reschedule-starter
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+      - AdminAlertsTopic
+      Tags:
+      - Key: Project
+        Value: MediSlot
+      - Key: Environment
+        Value: Environment
 Outputs:
   OperationsDashboardName:
-    Value: !Ref OperationsDashboard
+    Value: OperationsDashboard
     Export:
-      Name: !Sub medislot-${Environment}-operations-dashboard-name
+      Name: medislot-${Environment}-operations-dashboard-name
   AdminAlertsTopicArn:
-    Value: !Ref AdminAlertsTopic
+    Value: AdminAlertsTopic
     Export:
-      Name: !Sub medislot-${Environment}-admin-alerts-topic-arn
+      Name: medislot-${Environment}-admin-alerts-topic-arn
