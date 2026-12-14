@@ -204,6 +204,26 @@ Resources:
       AlarmActions: [!Ref AdminAlertsTopic]
       Tags: [{Key: Project, Value: MediSlot}, {Key: Environment, Value: !Ref Environment}]
 
+  AllLambdaThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub medislot-${Environment}-all-lambda-throttles
+      AlarmDescription: One or more MediSlot Lambda functions were throttled. Check function concurrency, reserved concurrency, and account concurrency limits.
+      Metrics:
+        - Id: totalthrottles
+          Expression: !Sub >-
+            SELECT SUM(Throttles) FROM SCHEMA("AWS/Lambda", FunctionName)
+            WHERE FunctionName LIKE 'medislot-${Environment}-%'
+          Period: 300
+          ReturnData: true
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AdminAlertsTopic]
+      Tags: [{Key: Project, Value: MediSlot}, {Key: Environment, Value: !Ref Environment}]
+
   SlotMaterialiserErrorsAlarm:
     Type: AWS::CloudWatch::Alarm
     Properties:
