@@ -31,6 +31,7 @@ schedule and the recurring sweeper can both fire) does it once:
 import secrets
 import time
 import uuid
+from datetime import datetime
 
 from boto3.dynamodb.conditions import Attr, Key
 from botocore.exceptions import ClientError
@@ -56,6 +57,20 @@ PATIENT_OFFERS_INDEX = "GSI_Patient_Offers"
 SLOT_OFFERS_INDEX = "GSI_Slot_Offers"
 
 CLEANUP_DAYS = 7  # offers stay readable for a week after expiry, then DynamoDB TTL removes them
+
+
+def _unix_timestamp(value=None):
+    """Return an epoch-seconds integer from None, a datetime, or a numeric timestamp.
+
+    Datetimes must be timezone-aware so their epoch value is unambiguous.
+    """
+    if value is None:
+        return int(time.time())
+    if isinstance(value, datetime):
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("now must be a timezone-aware datetime")
+        return int(value.timestamp())
+    return int(value)
 
 
 def hold_seconds():
@@ -204,7 +219,7 @@ def entries_of_patient(patient_id, now=None):
 
 def create_offer(slot_id, patient_id, offer_id=None, now=None):
     """Write the PENDING offer for a seat that is already held. Returns the offer item."""
-    now = int(now or time.time())
+    now = _unix_timestamp(now)
     expires = now + hold_seconds()
     offer = {
         "offerId": offer_id or str(uuid.uuid4()),
@@ -225,7 +240,7 @@ def get_offer(offer_id):
 
 def offers_of_patient(patient_id, now=None):
     """The patient's live offers (PENDING and not yet past their time), newest first."""
-    now = int(now or time.time())
+    now = _unix_timestamp(now)
     page = config.table(OFFERS).query(
         IndexName=PATIENT_OFFERS_INDEX,
         KeyConditionExpression=Key("patientId").eq(patient_id),
@@ -236,7 +251,7 @@ def offers_of_patient(patient_id, now=None):
 
 
 def live_offers_for_slot(slot_id, now=None):
-    now = int(now or time.time())
+    now = _unix_timestamp(now)
     page = config.table(OFFERS).query(
         IndexName=SLOT_OFFERS_INDEX,
         KeyConditionExpression=Key("slotId").eq(slot_id),
@@ -262,7 +277,7 @@ def close_offer(offer_id, final_status, now=None, require_past_expiry=False):
     close (already accepted, expired, declined, missing, or not yet due when
     require_past_expiry is set). Running it twice closes the offer once.
     """
-    now = int(now or time.time())
+    now = _unix_timestamp(now)
     offer = get_offer(offer_id)
     if not offer or offer.get("status") != PENDING:
         logs.info("offer needs no closing", offerId=offer_id, status=(offer or {}).get("status", "missing"))
@@ -349,7 +364,7 @@ def accept_offer(offer, appointment_id, now=None):
     slot closed. A second call for the same offer fails the same way, so the
     seat is booked once.
     """
-    now = int(now or time.time())
+    now = _unix_timestamp(now)
     slot_id, patient_id = offer["slotId"], offer["patientId"]
     client = config.table(OFFERS).meta.client
     try:
