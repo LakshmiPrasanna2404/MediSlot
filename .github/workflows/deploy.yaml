@@ -400,7 +400,7 @@ jobs:
 
   deploy-monitoring:
     name: Deploy Monitoring and Alerts
-    needs: deploy-api
+    needs: deploy-web
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -425,6 +425,7 @@ jobs:
         run: >-
           python scripts/cfn_deploy.py --stack "medislot-${ENVIRONMENT}-monitoring"
           --template infrastructure/monitoring-stack.yaml --bucket "$ARTIFACT_BUCKET" --role-arn "$EXECUTION_ROLE"
+          --skip-import
           --param "Environment=${ENVIRONMENT}"
           --param "ApiId=$API_ID"
           --param "AdminEmail=${ADMIN_ALERT_EMAIL:-}"
