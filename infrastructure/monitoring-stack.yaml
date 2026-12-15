@@ -193,7 +193,17 @@ Resources:
       AlarmDescription: Aggregate Lambda Errors across all functions in the account/region namespace. Review the affected function in CloudWatch Logs.
       Metrics:
         - Id: totalerrors
-          Expression: 'SELECT SUM(Errors) FROM SCHEMA("AWS/Lambda", FunctionName)'
+          Expression: !Sub >-
+            SELECT SUM(Errors) FROM SCHEMA("AWS/Lambda", FunctionName)
+            WHERE FunctionName = 'medislot-${Environment}-booking'
+               OR FunctionName = 'medislot-${Environment}-waitlist'
+               OR FunctionName = 'medislot-${Environment}-notification'
+               OR FunctionName = 'medislot-${Environment}-waitlist-processor'
+               OR FunctionName = 'medislot-${Environment}-reschedule-starter'
+               OR FunctionName = 'medislot-${Environment}-slot-materialiser'
+               OR FunctionName = 'medislot-${Environment}-offer-expiry'
+               OR FunctionName = 'medislot-${Environment}-reminder'
+               OR FunctionName = 'medislot-${Environment}-no-show'
           Period: 300
           ReturnData: true
       EvaluationPeriods: 1
@@ -213,7 +223,15 @@ Resources:
         - Id: totalthrottles
           Expression: !Sub >-
             SELECT SUM(Throttles) FROM SCHEMA("AWS/Lambda", FunctionName)
-            WHERE FunctionName LIKE 'medislot-${Environment}-%'
+            WHERE FunctionName = 'medislot-${Environment}-booking'
+               OR FunctionName = 'medislot-${Environment}-waitlist'
+               OR FunctionName = 'medislot-${Environment}-notification'
+               OR FunctionName = 'medislot-${Environment}-waitlist-processor'
+               OR FunctionName = 'medislot-${Environment}-reschedule-starter'
+               OR FunctionName = 'medislot-${Environment}-slot-materialiser'
+               OR FunctionName = 'medislot-${Environment}-offer-expiry'
+               OR FunctionName = 'medislot-${Environment}-reminder'
+               OR FunctionName = 'medislot-${Environment}-no-show'
           Period: 300
           ReturnData: true
       EvaluationPeriods: 1
