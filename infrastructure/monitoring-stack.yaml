@@ -15,6 +15,10 @@ Parameters:
     Type: String
     Description: HTTP API ID from the MediSlot API stack
 
+  DashboardInstanceId:
+    Type: String
+    Description: EC2 instance ID of the MediSlot dashboard from the dashboard stack
+
   AdminEmail:
     Type: String
     Default: ''
@@ -311,8 +315,7 @@ Resources:
       MetricName: StatusCheckFailed
       Dimensions:
         - Name: InstanceId
-          Value: !ImportValue
-            'Fn::Sub': medislot-${Environment}-dashboard-instance-id
+          Value: !Ref DashboardInstanceId
       Statistic: Maximum
       Period: 60
       EvaluationPeriods: 2
