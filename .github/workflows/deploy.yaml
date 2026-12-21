@@ -359,9 +359,46 @@ jobs:
           --template infrastructure/api-stack.yaml --bucket "$ARTIFACT_BUCKET" --role-arn "$EXECUTION_ROLE"
           --param "Environment=${ENVIRONMENT}"
 
+  prepare-monitoring:
+    name: Remove dashboard export dependency from monitoring
+    needs: deploy-api
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: pip install boto3==1.43.126 cfn-flip==1.3.0
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - run: bash scripts/ci/aws_context.sh
+      - name: Read current API and dashboard instance IDs
+        run: |
+          API_ID=$(aws cloudformation describe-stacks --stack-name "medislot-${ENVIRONMENT}-api" \
+            --query "Stacks[0].Outputs[?OutputKey=='ApiId'].OutputValue" --output text)
+          INSTANCE_ID=$(aws cloudformation describe-stacks --stack-name "medislot-${ENVIRONMENT}-dashboard" \
+            --query "Stacks[0].Outputs[?OutputKey=='DashboardInstanceId'].OutputValue" --output text)
+          [[ -n "$API_ID" && "$API_ID" != "None" ]] || { echo "::error::API stack has no ApiId output"; exit 1; }
+          [[ "$INSTANCE_ID" == i-* ]] || { echo "::error::Dashboard stack has no valid DashboardInstanceId output"; exit 1; }
+          echo "API_ID=$API_ID" >> "$GITHUB_ENV"
+          echo "DASHBOARD_INSTANCE_ID=$INSTANCE_ID" >> "$GITHUB_ENV"
+      - name: Update monitoring to use a parameter instead of the dashboard export
+        env:
+          ADMIN_ALERT_EMAIL: ${{ vars.ADMIN_ALERT_EMAIL }}
+        run: >-
+          python scripts/cfn_deploy.py --stack "medislot-${ENVIRONMENT}-monitoring"
+          --template infrastructure/monitoring-stack.yaml --bucket "$ARTIFACT_BUCKET" --role-arn "$EXECUTION_ROLE"
+          --skip-import
+          --param "Environment=${ENVIRONMENT}"
+          --param "ApiId=$API_ID"
+          --param "DashboardInstanceId=$DASHBOARD_INSTANCE_ID"
+          --param "AdminEmail=${ADMIN_ALERT_EMAIL:-}"
+
   deploy-web:
     name: Deploy Web App (EC2)
-    needs: deploy-api
+    needs: prepare-monitoring
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -419,6 +456,12 @@ jobs:
             --query "Stacks[0].Outputs[?OutputKey=='ApiId'].OutputValue" --output text)
           [[ -n "$API_ID" && "$API_ID" != "None" ]] || { echo "::error::API stack has no ApiId output"; exit 1; }
           echo "API_ID=$API_ID" >> "$GITHUB_ENV"
+      - name: Dashboard instance ID (after dashboard deployment)
+        run: |
+          INSTANCE_ID=$(aws cloudformation describe-stacks --stack-name "medislot-${ENVIRONMENT}-dashboard" \
+            --query "Stacks[0].Outputs[?OutputKey=='DashboardInstanceId'].OutputValue" --output text)
+          [[ "$INSTANCE_ID" == i-* ]] || { echo "::error::Dashboard stack has no valid DashboardInstanceId output"; exit 1; }
+          echo "DASHBOARD_INSTANCE_ID=$INSTANCE_ID" >> "$GITHUB_ENV"
       - name: Monitoring, dashboard and SNS alerts
         env:
           ADMIN_ALERT_EMAIL: ${{ vars.ADMIN_ALERT_EMAIL }}
@@ -428,4 +471,5 @@ jobs:
           --skip-import
           --param "Environment=${ENVIRONMENT}"
           --param "ApiId=$API_ID"
+          --param "DashboardInstanceId=$DASHBOARD_INSTANCE_ID"
           --param "AdminEmail=${ADMIN_ALERT_EMAIL:-}"
